@@ -9,7 +9,7 @@ import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
-import android.view.View
+import android.os.Bundle
 import android.widget.RemoteViews
 import androidx.compose.ui.graphics.toArgb
 import app.drainwise.domain.hoursToGo
@@ -21,8 +21,9 @@ import java.util.Locale
 import kotlin.math.abs
 
 /**
- * Home-screen widget: the app's glowing ring with the %, then state, time left and live watts.
- * Plain RemoteViews, so no extra library; the monitor calls [update] on every % or plug change.
+ * Home-screen widget: the app's glowing ring with the %, and the screen-on, screen-off and total time since unplug.
+ * Wide enough, it also shows state, time left and live watts. Plain RemoteViews, so no extra library;
+ * the monitor calls [update] on every % or plug change, and about once a minute while the screen is on.
  */
 class BatteryWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
@@ -30,7 +31,12 @@ class BatteryWidget : AppWidgetProvider() {
         context.graph.appScope.launch { try { push(context) } finally { pending.finish() } }
     }
 
+    override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) =
+        onUpdate(context, manager, intArrayOf(id))
+
     companion object {
+        private const val WIDE_DP = 260
+
         fun update(ctx: Context) {
             ctx.graph.appScope.launch { runCatching { push(ctx) } }
         }
@@ -57,23 +63,38 @@ class BatteryWidget : AppWidgetProvider() {
             val powerText = w?.let { "%.1f W".format(Locale.ROOT, abs(it)) }
             val state = if (charging) "Charging" else "On battery"
 
-            val views = RemoteViews(ctx.packageName, R.layout.widget_battery).apply {
-                setImageViewBitmap(R.id.widget_ring, ring(ctx, level, color))
-                setTextViewText(R.id.widget_level, "$level%")
-                setTextViewText(R.id.widget_state, state)
-                setTextColor(R.id.widget_state, color)
-                setTextViewText(R.id.widget_left, leftText)
-                setTextViewText(R.id.widget_power, powerText ?: "")
-                setViewVisibility(R.id.widget_power, if (powerText == null) View.GONE else View.VISIBLE)
-                setContentDescription(R.id.widget_root, listOfNotNull("Battery $level%", state, leftText, powerText).joinToString(", "))
-                setOnClickPendingIntent(R.id.widget_root, Notifications.openApp(ctx))
+            // Since unplug; while charging, the run that just ended.
+            val run = g.dao.lastRun()
+            val end = run?.endMillis ?: System.currentTimeMillis()
+            val total = run?.let { end - it.startMillis } ?: 0
+            val on = run?.let { it.screenOnMs ?: g.usage.screenOnMs(it.startMillis, end) } ?: 0
+            val times = listOf(R.id.widget_on to on, R.id.widget_off to (total - on).coerceAtLeast(0), R.id.widget_total to total)
+            val ringBmp = ring(ctx, level, color)
+
+            for (id in ids) {
+                val wide = manager.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH) >= WIDE_DP
+                val views = RemoteViews(ctx.packageName, if (wide) R.layout.widget_battery_wide else R.layout.widget_battery).apply {
+                    setImageViewBitmap(R.id.widget_ring, ringBmp)
+                    setTextViewText(R.id.widget_level, "$level%")
+                    times.forEach { (view, ms) -> setTextViewText(view, friendly(ms)) }
+                    if (wide) {
+                        setTextViewText(R.id.widget_state, state)
+                        setTextColor(R.id.widget_state, color)
+                        setTextViewText(R.id.widget_left, listOfNotNull(leftText, powerText).joinToString(" · "))
+                    }
+                    setContentDescription(
+                        R.id.widget_root,
+                        listOfNotNull("Battery $level%", state, "screen on ${friendly(on)}", "screen off ${friendly(total - on)}", "total ${friendly(total)}", leftText, powerText).joinToString(", "),
+                    )
+                    setOnClickPendingIntent(R.id.widget_root, Notifications.openApp(ctx))
+                }
+                manager.updateAppWidget(id, views)
             }
-            manager.updateAppWidget(ids, views)
         }
 
         /** The app's ring (270° arc, blurred glow under a solid stroke), drawn to a bitmap since RemoteViews has no Canvas. */
         private fun ring(ctx: Context, level: Int, color: Int): Bitmap {
-            val px = (56 * ctx.resources.displayMetrics.density).toInt()
+            val px = (68 * ctx.resources.displayMetrics.density).toInt()
             val bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
             val c = Canvas(bmp)
             val stroke = px * 0.1f

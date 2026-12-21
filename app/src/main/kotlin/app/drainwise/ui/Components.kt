@@ -300,7 +300,7 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit) = C
     val haptic = LocalHapticFeedback.current
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
         options.forEachIndexed { i, label ->
-            SegmentedButton(selected == i, { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onSelect(i) }, SegmentedButtonDefaults.itemShape(i, options.size)) {
+            SegmentedButton(selected == i, { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onSelect(i) }, SegmentedButtonDefaults.itemShape(i, options.size), icon = { if (options.size < 3) SegmentedButtonDefaults.Icon(selected == i) }) { // three to a row leaves no room for the tick
                 Text(label, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             }
         }

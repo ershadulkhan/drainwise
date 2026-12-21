@@ -75,6 +75,10 @@ interface LedgerDao {
     @Query("SELECT * FROM sessions WHERE endMillis IS NULL ORDER BY startMillis DESC LIMIT 1")
     suspend fun openSession(): SessionEntity?
 
+    /** The last battery run, finished or not. */
+    @Query("SELECT * FROM sessions WHERE kind = 'DISCHARGE' ORDER BY startMillis DESC LIMIT 1")
+    suspend fun lastRun(): SessionEntity?
+
     @Query("SELECT * FROM sessions WHERE id = :id")
     suspend fun session(id: Long): SessionEntity?
 

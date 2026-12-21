@@ -261,7 +261,7 @@ private fun GlowGraphBody(
         // Faint lines on round clock hours, so any spot can be read against the time
         run {
             val span = curve.t.last() - curve.t.first()
-            val stepH = longArrayOf(1, 2, 3, 6, 12, 24).first { span / (it * 3_600_000L) <= 8 }
+            val stepH = longArrayOf(1, 2, 3, 6, 12, 24).firstOrNull { span / (it * 3_600_000L) <= 8 } ?: 168L // a phone left alone for weeks
             val step = stepH * 3_600_000L
             val zone = java.util.TimeZone.getDefault()
             val first = curve.t.first()
@@ -314,7 +314,10 @@ private fun GlowGraphBody(
             val h = maxOf(l.size.height.toFloat(), iconS) + 6.dp.toPx()
             val tx = (p.x - w / 2).coerceIn(0f, plotW - w)
             // Above the line if it fits, else below; skip the tag rather than cover another one
-            val spots = listOf(p.y - 14.dp.toPx() - h, p.y + 14.dp.toPx()).filter { it > top && it + h < bottom }
+            // ...and prefer the side that leaves the other tagged points visible
+            if (placed.any { it.contains(p) }) return@forEach
+            fun hidesPoint(y0: Float) = peaks.any { it != i && androidx.compose.ui.geometry.Rect(tx, y0, tx + w, y0 + h).inflate(4.dp.toPx()).contains(Offset(x(it), y(curve.level[it]))) }
+            val spots = listOf(p.y - 14.dp.toPx() - h, p.y + 14.dp.toPx()).filter { it > top && it + h < bottom }.sortedBy { hidesPoint(it) }
             val ty = spots.firstOrNull { y0 -> placed.none { it.overlaps(androidx.compose.ui.geometry.Rect(tx, y0, tx + w, y0 + h).inflate(3.dp.toPx())) } } ?: return@forEach
             val above = ty < p.y
             placed += androidx.compose.ui.geometry.Rect(tx, ty, tx + w, ty + h)

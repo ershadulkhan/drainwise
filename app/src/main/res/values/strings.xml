@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">Drainwise</string>
-    <string name="widget_description">Battery level, time left and live power.</string>
+    <string name="widget_description">Battery level, and screen on, screen off and total time since you unplugged.</string>
 </resources>

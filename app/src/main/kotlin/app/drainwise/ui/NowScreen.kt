@@ -41,6 +41,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.drainwise.SetupChecklist
@@ -189,11 +194,15 @@ fun NowScreen(modifier: Modifier, onOpenApps: () -> Unit = {}) {
                     }
                 }
                 HorizontalDivider()
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                    BigStat(ScreenOnColor, "Screen on", friendly(states.screenOnMs), "used ${dropIn(states.screenOn)}%", Modifier.weight(1f))
-                    BigStat(ScreenOffColor, "Screen off", friendly(states.screenOffMs), "used ${dropIn(states.screenOff)}%", Modifier.weight(1f))
-                    if (states.chargingMs > 0) BigStat(Green, "Charging", friendly(states.chargingMs), "", Modifier.weight(0.8f))
-                }
+                // Time on battery: screen on + screen off = total. Charging is kept out of all three.
+                TimeTiles(
+                    listOf(
+                        TimeTile(ScreenOnColor, "Screen on", states.screenOnMs, "used $onDrop%"),
+                        TimeTile(ScreenOffColor, "Screen off", states.screenOffMs, "used $offDrop%"),
+                        TimeTile(MaterialTheme.colorScheme.primary, "Total", states.screenOnMs + states.screenOffMs, "used ${onDrop + offDrop}%"),
+                    ),
+                )
+                if (states.chargingMs > 0) Muted("Plus ${friendly(states.chargingMs)} charging")
             }
         }
 
@@ -313,6 +322,36 @@ fun BigStat(color: Color, label: String, value: String, note: String, modifier: 
         )
         Text(value, style = MaterialTheme.typography.headlineSmall.merge(Tabular), fontWeight = FontWeight.Bold, maxLines = 1)
         if (note.isNotEmpty()) Text(note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+    }
+}
+
+class TimeTile(val color: Color, val label: String, val ms: Long, val note: String)
+
+/** Highlighted times side by side, all in one text size: the longest decides, so "12h 55m" still fits a third of the card. */
+@Composable
+private fun TimeTiles(tiles: List<TimeTile>) = CapFontScale(1.1f) {
+    val size = if (tiles.any { friendly(it.ms).length > 6 }) 22.sp else 26.sp
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+        tiles.forEach { t ->
+            Column(
+                Modifier.weight(1f).background(t.color.copy(alpha = 0.16f), RoundedCornerShape(18.dp)).padding(horizontal = 10.dp, vertical = 12.dp)
+                    .semantics(mergeDescendants = true) {},
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Box(Modifier.size(width = 22.dp, height = 4.dp).background(t.color, RoundedCornerShape(50)))
+                Text(t.label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Text(
+                    buildAnnotatedString {
+                        // Big digits, small units
+                        friendly(t.ms).forEach { c ->
+                            if (c.isDigit()) append(c) else withStyle(SpanStyle(fontSize = 14.sp)) { append(c) }
+                        }
+                    },
+                    style = MaterialTheme.typography.headlineSmall.merge(Tabular), fontSize = size, fontWeight = FontWeight.ExtraBold, maxLines = 1,
+                )
+                Text(t.note, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+        }
     }
 }
 

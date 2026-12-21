@@ -37,6 +37,7 @@ class MonitorService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var lastLevel = -1
     private var lastPlugged: Boolean? = null
+    private var widgetAt = 0L
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -48,10 +49,15 @@ class MonitorService : Service() {
                     scope.launch {
                         g.ledger.onBattery(s)
                         g.calibrator.observe(s, interactive)
-                        if (s.level != lastLevel || s.plugged != lastPlugged) {
+                        val changed = s.level != lastLevel || s.plugged != lastPlugged
+                        if (changed) {
                             lastLevel = s.level
                             lastPlugged = s.plugged
                             updateNotification()
+                        }
+                        // The widget's times move without a % change; this broadcast comes anyway, so nothing is woken for it.
+                        if (changed || interactive && s.atMillis - widgetAt >= 60_000) {
+                            widgetAt = s.atMillis
                             BatteryWidget.update(this@MonitorService)
                         }
                     }
@@ -59,7 +65,10 @@ class MonitorService : Service() {
                 Intent.ACTION_SCREEN_ON, Intent.ACTION_SCREEN_OFF -> {
                     val on = intent.action == Intent.ACTION_SCREEN_ON
                     val at = System.currentTimeMillis()
-                    scope.launch { g.ledger.onScreen(on, at) }
+                    scope.launch {
+                        g.ledger.onScreen(on, at)
+                        if (on) BatteryWidget.update(this@MonitorService)
+                    }
                 }
             }
         }
