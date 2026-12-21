@@ -230,6 +230,8 @@ private fun MomentPanel(curve: Curve, states: PhoneStates, w: UsageWindow, selec
             val charging = curve.charging[i]
             val c = if (charging) Green else drainColor(curve.rate[i])
             val pkg = w.appAt(t)
+            // Screen off: name what was still running then, so a drain with the phone locked has a culprit.
+            val busy = if (pkg != null) emptyList() else w.apps.values.filter { a -> a.pkg !in OwnPackages && a.background.any { t in it } }.map { it.pkg }
             Box(Modifier.size(10.dp).background(c, CircleShape))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 if (selected == null) Text("FASTEST DRAIN", style = MaterialTheme.typography.labelSmall, color = c, fontWeight = FontWeight.Bold)
@@ -242,9 +244,13 @@ private fun MomentPanel(curve: Curve, states: PhoneStates, w: UsageWindow, selec
                     else "Draining %.1f%% per hour".format(Locale.ROOT, curve.rate[i].coerceAtLeast(0.0)),
                     style = MaterialTheme.typography.bodyMedium, color = c, fontWeight = FontWeight.SemiBold,
                 )
-                Muted(states.at(t).first + (pkg?.let { " · ${g.catalog.meta(it).label}" } ?: ""))
+                Muted(states.at(t).first + when {
+                    pkg != null -> " · ${g.catalog.meta(pkg).label}"
+                    busy.isNotEmpty() -> " · running: " + busy.take(2).joinToString { g.catalog.meta(it).label } + (if (busy.size > 2) " +${busy.size - 2}" else "")
+                    else -> ""
+                })
             }
-            pkg?.let { AppIcon(it, 30.dp) }
+            (pkg ?: busy.firstOrNull())?.let { AppIcon(it, 30.dp) }
             if (selected != null) TextButton(onClick = { onSelect(null) }) { Text("Clear") }
             else TextButton(onClick = { onSelect(t) }) { Text("Show") }
         }
