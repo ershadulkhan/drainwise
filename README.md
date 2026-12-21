@@ -15,6 +15,8 @@ labels every number with where it came from. It never fills in a counter the pho
 | **Exact via system screen events** | `UsageStatsManager` SCREEN_INTERACTIVE / NON_INTERACTIVE timestamps |
 | **Estimated via UsageStats** | Per-app share of drain by foreground time (no background visibility) |
 | **Estimated from % × capacity** | mAh when the ROM hides the charge counter |
+| **Estimated via app screen events** | SOT from Drainwise's own screen receiver until Usage access is granted (gaps if the app is killed) |
+| **Needs permission** / **Not measured yet** | Waiting on a grant or on enough data, not blocked by the phone |
 | **OEM-restricted** | The ROM blocks it. Shown as blocked, never guessed |
 
 ## Features
@@ -156,8 +158,13 @@ accounts or location. When reporting an OEM quirk, attach that file. See
 
 ## Screenshots
 
-Five tabs: **Now** (live SOT hero and level graph), **Sessions**, **Ranges**, **Apps** and **Device**. To
-capture your own for a bug report, open the tab and run:
+Vivo X200 FE, OriginOS 7, Android 17.
+
+| Now | Sessions | Ranges | Device |
+|---|---|---|---|
+| ![Now](docs/screenshots/01-now.jpg) | ![Sessions](docs/screenshots/02-sessions.jpg) | ![Ranges](docs/screenshots/03-ranges.jpg) | ![Device](docs/screenshots/04-device.jpg) |
+
+To capture your own for a bug report, open the tab and run:
 
 ```bash
 adb exec-out screencap -p > drainwise-now.png

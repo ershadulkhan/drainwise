@@ -78,7 +78,7 @@ fun NowScreen(modifier: Modifier) {
             Card {
                 Caption(if (charging) "Screen on while charging" else "Screen on since unplug")
                 Text(formatHms(sot), style = MaterialTheme.typography.displayLarge.merge(Tabular), fontSize = 64.sp)
-                ConfidenceBadge(if (exactScreen) Confidence.EXACT_SYSTEM else Confidence.OEM_RESTRICTED)
+                ConfidenceBadge(if (exactScreen) Confidence.EXACT_SYSTEM else Confidence.ESTIMATED_RECEIVER)
                 Text(
                     "Since ${time(open.startMillis)} at ${open.startLevel}% · now $level% (${signed(level - open.startLevel)})",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,

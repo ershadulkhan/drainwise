@@ -114,8 +114,8 @@ fun ConfidenceBadge(c: Confidence) = Pill(
     c.label,
     when (c) {
         Confidence.EXACT_SHIZUKU, Confidence.EXACT_API, Confidence.EXACT_SYSTEM -> Green
-        Confidence.ESTIMATED_USAGESTATS, Confidence.ESTIMATED_CAPACITY -> Amber
-        Confidence.OEM_RESTRICTED -> Color.Gray
+        Confidence.ESTIMATED_USAGESTATS, Confidence.ESTIMATED_CAPACITY, Confidence.ESTIMATED_RECEIVER -> Amber
+        Confidence.NEEDS_PERMISSION, Confidence.NEEDS_DATA, Confidence.OEM_RESTRICTED -> Color.Gray
     },
 )
 

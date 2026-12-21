@@ -89,16 +89,16 @@ class DeviceProbe(private val context: Context, private val battery: BatteryRead
         }
 
         out += if (usage.hasUsageAccess()) Capability("Screen-on time", "System screen events", Confidence.EXACT_SYSTEM)
-        else Capability("Screen-on time", "App receiver only (gaps if the app is killed)", Confidence.OEM_RESTRICTED, "Grant Usage access for exact SOT.")
+        else Capability("Screen-on time", "App receiver only (gaps if the app is killed)", Confidence.ESTIMATED_RECEIVER, "Grant Usage access for exact SOT.")
 
         out += when {
             shizuku.ready -> Capability("Per-app drain", "batterystats power model, incl. background", Confidence.EXACT_SHIZUKU)
             usage.hasUsageAccess() -> Capability("Per-app drain", "Foreground time share", Confidence.ESTIMATED_USAGESTATS, "Background drain needs Shizuku/ADB.")
-            else -> Capability("Per-app drain", "Unavailable", Confidence.OEM_RESTRICTED, "Grant Usage access.")
+            else -> Capability("Per-app drain", "Unavailable", Confidence.NEEDS_PERMISSION, "Grant Usage access.")
         }
 
         out += learnedCapacityMah?.let { Capability("Learned full capacity", "${it.toInt()} mAh", Confidence.ESTIMATED_CAPACITY, "Median of charge-counter swings ≥ 20 %.") }
-            ?: Capability("Learned full capacity", "Needs a ≥ 20 % session with charge counter", Confidence.OEM_RESTRICTED)
+            ?: Capability("Learned full capacity", "Needs a ≥ 20 % session with charge counter", Confidence.NEEDS_DATA)
         out
     }
 

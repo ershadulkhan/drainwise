@@ -37,6 +37,9 @@ enum class Confidence(val label: String) {
     EXACT_SYSTEM("Exact via system screen events"),
     ESTIMATED_USAGESTATS("Estimated via UsageStats"),
     ESTIMATED_CAPACITY("Estimated from % × capacity"),
+    ESTIMATED_RECEIVER("Estimated via app screen events"),
+    NEEDS_PERMISSION("Needs permission"),
+    NEEDS_DATA("Not measured yet"),
     OEM_RESTRICTED("OEM-restricted"),
 }
 
