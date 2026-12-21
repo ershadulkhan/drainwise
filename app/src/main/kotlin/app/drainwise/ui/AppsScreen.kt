@@ -1,5 +1,15 @@
 package app.drainwise.ui
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.Surface
+import androidx.compose.ui.graphics.vector.ImageVector
+import app.drainwise.domain.Timeline
+import app.drainwise.domain.UsageWindow
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.foundation.clickable
@@ -64,7 +74,7 @@ import app.drainwise.graph
 import kotlinx.coroutines.launch
 import java.util.Locale
 
-private data class Pending(val action: PowerAction, val drain: AppDrain)
+private data class Pending(val action: PowerAction, val pkg: String)
 
 @Composable
 fun AppsScreen(modifier: Modifier) {
@@ -79,35 +89,38 @@ fun AppsScreen(modifier: Modifier) {
     val sessions by remember { g.ledger.sessionsFlow() }.collectAsStateWithLifecycle(emptyList())
     val controls by remember { g.control.activeControls }.collectAsStateWithLifecycle(emptyList())
 
-    val rows by produceState<List<AppDrain>?>(null, scopeIdx, sessions.firstOrNull()?.id, shizuku, refresh) {
+    val data by produceState<Pair<List<AppDrain>?, UsageWindow?>>(null to null, scopeIdx, sessions.firstOrNull()?.id, shizuku, refresh) {
         val now = System.currentTimeMillis()
         val level = g.battery.snapshot()?.level ?: 0
         value = if (scopeIdx == 0) {
-            sessions.firstOrNull { it.type == SessionType.DISCHARGE }?.let { g.apps.sessionDrain(it, now, level) } ?: emptyList()
+            val run = sessions.firstOrNull { it.type == SessionType.DISCHARGE }
+            (run?.let { g.apps.sessionDrain(it, now, level) } ?: emptyList()) to run?.let { g.apps.window(it.startMillis, it.endMillis ?: now) }
         } else {
             // batterystats counts since the last full charge; match it with the last charge session that ended near full
             val lastFull = sessions.firstOrNull { it.type == SessionType.CHARGE && !it.isOpen && (it.endLevel ?: 0) >= 90 }
                 ?: sessions.firstOrNull { it.type == SessionType.CHARGE && !it.isOpen }
             val since = lastFull?.endMillis ?: (now - 86_400_000)
             val drain = ((lastFull?.endLevel ?: 100) - level).coerceAtLeast(0).toDouble()
-            g.apps.systemDrain(since, now, drain)
+            g.apps.systemDrain(since, now, drain) to g.apps.window(since, now)
         }
     }
-    var selected by remember { mutableStateOf<AppDrain?>(null) }
+    val rows = data.first
+    val window = data.second
+    var selected by remember { mutableStateOf<String?>(null) }
     var confirm by remember { mutableStateOf<Pending?>(null) }
     var adbCommand by remember { mutableStateOf<String?>(null) }
 
     fun run(p: Pending) {
         scope.launch {
-            val label = g.catalog.meta(p.drain.pkg).label
-            when (val r = g.control.apply(p.action, p.drain.pkg)) {
+            val label = g.catalog.meta(p.pkg).label
+            when (val r = g.control.apply(p.action, p.pkg)) {
                 ControlResult.Done -> {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     refresh++
                     val undo = p.action.undoLabel != null
                     val res = snackbar.showSnackbar("${p.action.label}: $label", actionLabel = if (undo) "Undo" else null, duration = SnackbarDuration.Long)
                     if (res == SnackbarResult.ActionPerformed) {
-                        val u = g.control.undo(p.action, p.drain.pkg)
+                        val u = g.control.undo(p.action, p.pkg)
                         snackbar.showSnackbar(if (u == ControlResult.Done) "Undone: $label" else "Undo failed: $u")
                     }
                 }
@@ -120,17 +133,8 @@ fun AppsScreen(modifier: Modifier) {
 
     Box(modifier) {
         LazyColumn(Modifier.padding(horizontal = Space.l), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item { ScreenTitle("Apps", "Which apps use the most battery") }
+            item { ScreenTitle("Apps", "Tap an app to see when it ran and to stop it") }
             item { Segmented(listOf("This battery run", "Since full charge"), scopeIdx) { scopeIdx = it } }
-            item {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                    Icon(Icons.Rounded.Info, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                    Muted(
-                        if (scopeIdx == 0) "Shared out by screen time. Background use is not seen here."
-                        else "Android's own per-app battery use, screen and background (needs Shizuku).",
-                    )
-                }
-            }
             if (controls.isNotEmpty()) {
                 item { Heading(Icons.Rounded.Shield, "Paused by Drainwise", Amber) }
                 items(controls, key = { "c${it.id}" }) { c ->
@@ -175,59 +179,86 @@ fun AppsScreen(modifier: Modifier) {
                     }
                 }
                 else -> {
-                    val top = list.maxOf { it.attributedPct }.takeIf { it > 0 } ?: 1.0
-                    items(list.take(60), key = { it.pkg }) { d -> AppRow(d, top) { selected = d } }
+                    item { StripKey() }
+                    items(list.take(60), key = { it.pkg }) { d -> AppRow(d.pkg, d, window) { selected = d.pkg } }
                 }
+            }
+            // Apps that never came on screen but kept working in the background
+            val hidden = window?.apps?.values.orEmpty()
+                .filter { it.backgroundMs > 0 && rows?.none { r -> r.pkg == it.pkg } != false }
+                .sortedByDescending { it.backgroundMs }.take(30)
+            if (hidden.isNotEmpty()) {
+                item { Heading(Icons.Rounded.VisibilityOff, "Working in the background", BackgroundColor) }
+                items(hidden, key = { "bg" + it.pkg }) { a -> AppRow(a.pkg, null, window) { selected = a.pkg } }
             }
             item { Spacer(Modifier.height(Space.s)) }
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
     }
 
-    selected?.let { d ->
-        val meta = g.catalog.meta(d.pkg)
+    selected?.let { pkg ->
+        val meta = g.catalog.meta(pkg)
+        val d = rows?.firstOrNull { it.pkg == pkg }
+        val act = window?.apps?.get(pkg)
         ModalBottomSheet(onDismissRequest = { selected = null }) {
-            Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    AppIcon(d.pkg, 48.dp)
-                    Column {
+                    AppIcon(pkg, 52.dp)
+                    Column(Modifier.weight(1f)) {
                         Text(meta.label, style = MaterialTheme.typography.titleLarge)
-                        Text(d.pkg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(pkg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { RiskBadge(meta.risk); TierBadge(d.tier); ConfidenceBadge(d.confidence) }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.l)) {
-                    ScoreRing(d.score, tierColor(d.tier), 64.dp)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-                        Text("%.1f%% of battery".format(Locale.ROOT, d.attributedPct), style = MaterialTheme.typography.titleMedium.merge(Tabular))
-                        Muted("on screen ${friendly(d.foregroundMs)}" + (d.mah?.let { " · %.0f mAh".format(Locale.ROOT, it) } ?: "") +
-                            (d.bgMah?.let { " (background %.0f)".format(Locale.ROOT, it) } ?: ""))
-                        Muted("Efficiency score ${d.score}/100 · higher is better")
-                    }
+                if (d != null) {
+                    Text("%.1f%% of the battery".format(Locale.ROOT, d.attributedPct) + (d.mah?.let { " · %.0f mAh".format(Locale.ROOT, it) } ?: ""),
+                        style = MaterialTheme.typography.headlineSmall.merge(Tabular), fontWeight = FontWeight.Bold)
                 }
-                if (meta.risk.blocked) {
+                if (meta.risk != RiskTier.SAFE_USER && pkg != ctx.packageName) RiskBadge(meta.risk)
+                val w = window
+                if (w != null) {
+                    Caption("When it ran")
+                    Row(horizontalArrangement = Arrangement.spacedBy(Space.l)) { Key(ScreenOnColor, "On screen"); Key(BackgroundColor, "In background") }
+                    ActivityStrip(act?.onScreen.orEmpty(), act?.background.orEmpty(), w.start, w.end, height = 18.dp)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Muted(time(w.start)); Muted(time(w.end)) }
+                    val bg = act?.background.orEmpty()
+                    val bgScreenOff = Timeline.overlapMs(bg, Timeline.complement(w.screenOn, w.start, w.end))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+                        StateStat(ScreenOnColor, "On screen", friendly(act?.onScreenMs ?: d?.foregroundMs ?: 0), Modifier.weight(1f))
+                        StateStat(BackgroundColor, "In background", friendly((act?.backgroundMs ?: 0) - bgScreenOff), Modifier.weight(1f))
+                        StateStat(ScreenOffColor, "While locked", friendly(bgScreenOff), Modifier.weight(1f))
+                    }
+                    d?.bgMah?.let { Muted("Android counts %.0f mAh of its use as background.".format(Locale.ROOT, it)) }
+                }
+                Caption("What you can do")
+                if (pkg == ctx.packageName) {
+                    Muted("This is Drainwise. Its background time is the live monitor; turn it off in the Device tab.")
+                } else if (meta.risk.blocked) {
                     Text("Critical system app: Drainwise will not freeze, restrict or stop it.", color = Red)
                 } else {
-                    PowerAction.entries.forEach { a ->
-                        OutlinedButton(onClick = { confirm = Pending(a, d); selected = null }, modifier = Modifier.fillMaxWidth()) {
-                            Icon(
-                                when (a) { PowerAction.FREEZE -> Icons.Rounded.AcUnit; PowerAction.RESTRICT_BACKGROUND -> Icons.Rounded.Bedtime; PowerAction.FORCE_STOP -> Icons.Rounded.StopCircle },
-                                null, Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.size(Space.s))
-                            Text(a.label)
-                        }
+                    PowerAction.entries.sortedByDescending { it.ordinal }.forEach { a ->
+                        ActionRow(
+                            when (a) { PowerAction.FREEZE -> Icons.Rounded.AcUnit; PowerAction.RESTRICT_BACKGROUND -> Icons.Rounded.Bedtime; PowerAction.FORCE_STOP -> Icons.Rounded.StopCircle },
+                            when (a) { PowerAction.FORCE_STOP -> "Stop it now"; PowerAction.RESTRICT_BACKGROUND -> "Block background use"; PowerAction.FREEZE -> "Freeze it" },
+                            when (a) {
+                                PowerAction.FORCE_STOP -> "Closes it and removes it from the background. It can start again later."
+                                PowerAction.RESTRICT_BACKGROUND -> "It only runs while you use it. You can undo."
+                                PowerAction.FREEZE -> "It cannot run at all until you unfreeze it. Data is kept."
+                            },
+                        ) { confirm = Pending(a, pkg); selected = null }
                     }
                     if (shizuku != app.drainwise.data.ShizukuController.State.READY) {
-                        Text("Without Shizuku you get the exact adb command to run from your computer.", style = MaterialTheme.typography.bodySmall)
+                        Muted("Without Shizuku you get the exact adb command to run from a computer.")
                     }
+                }
+                ActionRow(Icons.Rounded.Settings, "Open app settings", "Android's own page: force stop, battery limits, uninstall.") {
+                    ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", pkg, null)))
                 }
             }
         }
     }
 
     confirm?.let { p ->
-        val meta = g.catalog.meta(p.drain.pkg)
+        val meta = g.catalog.meta(p.pkg)
         var understood by remember(p) { mutableStateOf(meta.risk == RiskTier.SAFE_USER) }
         AlertDialog(
             onDismissRequest = { confirm = null },
@@ -278,25 +309,40 @@ fun AppsScreen(modifier: Modifier) {
 }
 
 @Composable
-private fun AppRow(d: AppDrain, top: Double, onClick: () -> Unit) {
+private fun AppRow(pkg: String, d: AppDrain?, window: UsageWindow?, onClick: () -> Unit) {
     val g = LocalContext.current.graph
-    val meta = remember(d.pkg) { g.catalog.meta(d.pkg) }
-    val color = tierColor(d.tier)
+    val meta = remember(pkg) { g.catalog.meta(pkg) }
+    val act = window?.apps?.get(pkg)
     Card(Modifier.clickable(onClick = onClick)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-            AppIcon(d.pkg)
+            AppIcon(pkg)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(meta.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, modifier = Modifier.weight(1f))
-                    Text("%.1f%%".format(Locale.ROOT, d.attributedPct), style = MaterialTheme.typography.titleSmall.merge(Tabular), color = color)
+                    if (d != null) Text("%.1f%%".format(Locale.ROOT, d.attributedPct), style = MaterialTheme.typography.titleMedium.merge(Tabular), fontWeight = FontWeight.Bold)
                 }
-                SplitBar(listOf((d.attributedPct / top).toFloat() to color, (1 - d.attributedPct / top).toFloat() to Color.Transparent), height = 8.dp)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Muted("on screen ${friendly(d.foregroundMs)}" + (d.mah?.let { " · %.0f mAh".format(Locale.ROOT, it) } ?: ""))
-                    if (meta.risk != RiskTier.SAFE_USER) RiskBadge(meta.risk)
-                }
+                if (window != null) ActivityStrip(act?.onScreen.orEmpty(), act?.background.orEmpty(), window.start, window.end, height = 12.dp)
+                Muted(usageLine(act?.onScreenMs ?: d?.foregroundMs ?: 0, act?.backgroundMs ?: 0))
             }
-            ScoreRing(d.score, color)
+        }
+    }
+}
+
+@Composable
+private fun StripKey() = Row(horizontalArrangement = Arrangement.spacedBy(Space.l), verticalAlignment = Alignment.CenterVertically) {
+    Key(ScreenOnColor, "On screen")
+    Key(BackgroundColor, "In the background")
+}
+
+@Composable
+private fun ActionRow(icon: ImageVector, title: String, detail: String, onClick: () -> Unit) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+            Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                Muted(detail)
+            }
         }
     }
 }

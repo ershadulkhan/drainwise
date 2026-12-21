@@ -43,7 +43,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.drainwise.domain.Session
 import app.drainwise.domain.SessionStats
 import app.drainwise.domain.SessionType
-import app.drainwise.domain.formatHms
 import app.drainwise.graph
 import java.util.Locale
 
@@ -60,7 +59,6 @@ fun SessionsScreen(modifier: Modifier) {
     val recent = sessions.filter { it.type == SessionType.DISCHARGE && !it.isOpen && it.screenOnMs != null }.take(10).reversed()
 
     LazyColumn(modifier.padding(horizontal = Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {
-        item { ScreenTitle("Sessions", "Every unplug and plug-in, kept apart") }
         item {
             Segmented(listOf("All", "On battery", "Charging"), filter) {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); filter = it
@@ -69,8 +67,8 @@ fun SessionsScreen(modifier: Modifier) {
         if (recent.size >= 2 && filter != 2) {
             item {
                 Card {
-                    Heading(Icons.Rounded.BarChart, "Screen on per battery run", Blue)
-                    MiniBars(recent.map { (it.screenOnMs ?: 0L) / 3_600_000f }, Blue)
+                    Heading(Icons.Rounded.BarChart, "Screen on per battery run", ScreenOnColor)
+                    MiniBars(recent.map { (it.screenOnMs ?: 0L) / 3_600_000f }, ScreenOnColor)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Muted("older")
                         Muted("best ${friendly(recent.maxOf { it.screenOnMs ?: 0L })}")
@@ -115,30 +113,26 @@ private fun SessionCard(s: Session) {
             if (s.isOpen) Pill("Live", Green)
             Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        // Battery level: where it started and ended, drawn on a 0–100 bar
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("${s.startLevel}% → ${st.endLevel}%", style = MaterialTheme.typography.titleSmall.merge(Tabular))
-                Text(signed(st.deltaPct), style = MaterialTheme.typography.titleSmall.merge(Tabular), color = accent)
-            }
-            RangeStrip(s.startLevel, st.endLevel, color = accent)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("${s.startLevel}% → ${st.endLevel}%", style = MaterialTheme.typography.titleLarge.merge(Tabular), fontWeight = FontWeight.Bold)
+            Text(signed(st.deltaPct), style = MaterialTheme.typography.titleLarge.merge(Tabular), color = accent)
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-            Column(Modifier.weight(1f)) {
-                Caption("Screen on")
-                Text(formatHms(st.screenOnMs), style = MaterialTheme.typography.headlineMedium.merge(Tabular), fontWeight = FontWeight.Bold)
-            }
-            Column(horizontalAlignment = Alignment.End) {
-                Muted("screen off ${friendly(st.screenOffMs)}")
-                st.mah?.let { Muted("%.0f mAh".format(Locale.ROOT, it)) }
-            }
+        // The same graph as the home screen, small: level over time, colored by screen on / off / charging
+        val end = s.endMillis ?: (s.startMillis + st.elapsedMs)
+        val samples by produceState(emptyList<app.drainwise.domain.LevelSample>(), s.id, end) {
+            value = g.ledger.samplesFor(s.id).map { it.toDomainSample() } + app.drainwise.domain.LevelSample(end, st.endLevel, charge)
         }
-        SplitBar(listOf(st.screenOnMs.toFloat() to ScreenOnColor, st.screenOffMs.toFloat() to ScreenOffColor), height = 8.dp)
+        val screen by produceState(emptyList<app.drainwise.domain.Span>(), s.id, end / 60_000) {
+            value = g.apps.window(s.startMillis, end).screenOn
+        }
+        val states = PhoneStates.of(s.startMillis, end, screen, if (charge) listOf(app.drainwise.domain.Span(s.startMillis, end)) else emptyList())
+        BatteryChart(samples, s.startMillis, end, states, height = 150.dp)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+            StateStat(ScreenOnColor, "Screen on", friendly(st.screenOnMs), Modifier.weight(1f))
+            StateStat(if (charge) Green else ScreenOffColor, if (charge) "Charging time" else "Screen off", friendly(if (charge) st.elapsedMs else st.screenOffMs), Modifier.weight(1f))
+            StateStat(accent, if (charge) "Added" else "Used", st.mah?.let { "%.0f mAh".format(Locale.ROOT, it) } ?: "—", Modifier.weight(1f))
+        }
         if (expanded) {
-            val samples by produceState(emptyList<app.drainwise.domain.LevelSample>(), s.id) {
-                value = g.ledger.samplesFor(s.id).map { it.toDomainSample() }
-            }
-            LevelGraph(samples, height = 150.dp, color = accent)
             Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
                 Muted("mAh")
                 ConfidenceBadge(st.mahConfidence)

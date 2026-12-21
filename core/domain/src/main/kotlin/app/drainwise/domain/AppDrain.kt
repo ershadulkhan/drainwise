@@ -4,30 +4,13 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 data class AppEvent(val atMillis: Long, val pkg: String?, val kind: Kind) {
-    enum class Kind { RESUMED, PAUSED, SCREEN_OFF }
+    enum class Kind { RESUMED, PAUSED, SCREEN_OFF, SERVICE_START, SERVICE_STOP }
 }
 
 object Foreground {
     /** Foreground millis per package inside [start, end], from usage events. Screen-off ends the current app. */
-    fun durations(events: List<AppEvent>, start: Long, end: Long): Map<String, Long> {
-        val out = HashMap<String, Long>()
-        var current: String? = null
-        var since = start
-        fun close(at: Long) {
-            current?.let { out.merge(it, at - since, Long::plus) }
-            current = null
-        }
-        for (e in events.sortedBy { it.atMillis }) {
-            val t = e.atMillis.coerceIn(start, end)
-            when (e.kind) {
-                AppEvent.Kind.RESUMED -> { close(t); current = e.pkg; since = t }
-                AppEvent.Kind.PAUSED -> if (e.pkg == current) close(t)
-                AppEvent.Kind.SCREEN_OFF -> close(t)
-            }
-        }
-        close(end)
-        return out.filterValues { it > 0 }
-    }
+    fun durations(events: List<AppEvent>, start: Long, end: Long): Map<String, Long> =
+        Timeline.apps(events, start, end).mapValues { it.value.onScreenMs }.filterValues { it > 0 }
 }
 
 enum class DrainTier(val label: String) { LOW("Low drain"), MEDIUM("Medium drain"), HIGH("High drain") }

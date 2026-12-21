@@ -102,6 +102,8 @@ class UsageSource(private val context: Context, private val dao: LedgerDao) {
                 UsageEvents.Event.ACTIVITY_RESUMED -> out += AppEvent(e.timeStamp, e.packageName, AppEvent.Kind.RESUMED)
                 UsageEvents.Event.ACTIVITY_PAUSED -> out += AppEvent(e.timeStamp, e.packageName, AppEvent.Kind.PAUSED)
                 UsageEvents.Event.SCREEN_NON_INTERACTIVE -> out += AppEvent(e.timeStamp, null, AppEvent.Kind.SCREEN_OFF)
+                UsageEvents.Event.FOREGROUND_SERVICE_START -> out += AppEvent(e.timeStamp, e.packageName, AppEvent.Kind.SERVICE_START)
+                UsageEvents.Event.FOREGROUND_SERVICE_STOP -> out += AppEvent(e.timeStamp, e.packageName, AppEvent.Kind.SERVICE_STOP)
             }
         }
         out

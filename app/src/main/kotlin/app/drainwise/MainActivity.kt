@@ -28,7 +28,6 @@ import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
-import androidx.compose.material.icons.rounded.StackedLineChart
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -64,8 +63,7 @@ import app.drainwise.ui.Amber
 import app.drainwise.ui.Heading
 import app.drainwise.ui.SplitBar
 import app.drainwise.ui.NowScreen
-import app.drainwise.ui.RangesScreen
-import app.drainwise.ui.SessionsScreen
+import app.drainwise.ui.HistoryScreen
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -77,10 +75,9 @@ class MainActivity : ComponentActivity() {
 }
 
 private enum class Tab(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
-    NOW("Now", Icons.Rounded.BatteryChargingFull),
-    SESSIONS("Sessions", Icons.Rounded.History),
-    RANGES("Ranges", Icons.Rounded.StackedLineChart),
+    NOW("Battery", Icons.Rounded.BatteryChargingFull),
     APPS("Apps", Icons.Rounded.Apps),
+    HISTORY("History", Icons.Rounded.History),
     DEVICE("Device", Icons.Rounded.PhoneAndroid),
 }
 
@@ -114,10 +111,9 @@ private fun Root() {
     ) { pad ->
         val m = Modifier.fillMaxSize().padding(pad)
         when (Tab.entries[tab]) {
-            Tab.NOW -> NowScreen(m)
-            Tab.SESSIONS -> SessionsScreen(m)
-            Tab.RANGES -> RangesScreen(m)
+            Tab.NOW -> NowScreen(m) { tab = Tab.APPS.ordinal }
             Tab.APPS -> AppsScreen(m)
+            Tab.HISTORY -> HistoryScreen(m)
             Tab.DEVICE -> DeviceScreen(m)
         }
     }

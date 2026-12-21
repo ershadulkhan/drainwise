@@ -12,6 +12,8 @@ import app.drainwise.domain.Foreground
 import app.drainwise.domain.PkgPower
 import app.drainwise.domain.Session
 import app.drainwise.domain.SessionStats
+import app.drainwise.domain.Timeline
+import app.drainwise.domain.UsageWindow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -149,6 +151,13 @@ class AppDrainRepository(
         val drain = (session.startLevel - (session.endLevel ?: currentLevel)).coerceAtLeast(0).toDouble()
         return DrainScoring.fromForeground(fg, drain)
     }
+
+    /** Screen on/off stretches and every app's on-screen and background stretches, for the timeline graphs. */
+    suspend fun window(start: Long, end: Long) = UsageWindow(
+        start, end,
+        Timeline.screenOn(usage.screenEvents(start, end), start, end),
+        Timeline.apps(usage.appEvents(start, end), start, end),
+    )
 
     /** Since the last full charge, from the OS power model via Shizuku. Null when Shizuku is not ready. */
     suspend fun systemDrain(since: Long, now: Long, drainPct: Double): List<AppDrain>? {

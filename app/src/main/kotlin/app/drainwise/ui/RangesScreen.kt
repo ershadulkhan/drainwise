@@ -72,7 +72,6 @@ fun RangesScreen(modifier: Modifier) {
     }
 
     LazyColumn(modifier.padding(horizontal = Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {
-        item { ScreenTitle("Ranges", "Screen time between two battery levels") }
         item { Segmented(PERIODS.map { it.first }, period) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); period = it } }
 
         items(presets.chunked(2)) { row ->

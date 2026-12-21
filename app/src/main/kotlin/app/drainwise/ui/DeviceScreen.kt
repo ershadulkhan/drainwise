@@ -1,5 +1,6 @@
 package app.drainwise.ui
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -123,9 +124,15 @@ fun DeviceScreen(modifier: Modifier) {
         item { SetupChecklist(showAllDone = true) }
         item {
             Card {
-                Heading(Icons.Rounded.Sensors, "What this phone shares")
-                caps.forEach { c -> CapabilityRow(c) }
-                Muted("Tap a row for details.")
+                var open by rememberSaveable { mutableStateOf(false) }
+                Row(Modifier.fillMaxWidth().clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { Heading(Icons.Rounded.Sensors, "What this phone shares") }
+                    Muted(if (open) "Hide" else "${caps.count { it.confidence == app.drainwise.domain.Confidence.EXACT_API || it.confidence == app.drainwise.domain.Confidence.EXACT_SYSTEM }} of ${caps.size} readable · Show")
+                }
+                if (open) {
+                    caps.forEach { c -> CapabilityRow(c) }
+                    Muted("Tap a row for details.")
+                }
             }
         }
         item {
