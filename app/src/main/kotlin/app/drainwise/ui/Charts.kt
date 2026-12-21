@@ -1,6 +1,18 @@
 package app.drainwise.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.background
@@ -50,8 +62,6 @@ import app.drainwise.domain.Timeline
 /** Light blue: an app working while you are not looking at it, the same color as screen off. */
 val BackgroundColor = ScreenOffColor
 
-/** Pale green: a stretch spent charging, so it reads apart from the battery-level bars. */
-val ChargingBar = Color(0xFFA8EDB4)
 
 /** What the phone was doing in each stretch of a window. The three lists never overlap. */
 data class PhoneStates(val screenOn: List<Span>, val screenOff: List<Span>, val charging: List<Span>) {
@@ -75,128 +85,197 @@ data class PhoneStates(val screenOn: List<Span>, val screenOff: List<Span>, val 
     }
 }
 
-/** One stretch of a run, for the bar charts: the level at its end and how its time was spent. */
-data class Slot(val start: Long, val end: Long, val fromLevel: Int, val level: Int, val charging: Boolean, val onMs: Long, val offMs: Long) {
-    val ms get() = end - start
+/** How fast the battery falls, in % per hour: calm cyan, then violet, pink, and red when it is racing. */
+fun drainColor(pctPerHour: Double): Color {
+    val stops = listOf(0.0 to DrainSlow, 7.0 to DrainMid, 15.0 to DrainFast, 25.0 to Red)
+    if (pctPerHour <= 0) return DrainSlow
+    val i = stops.indexOfLast { it.first <= pctPerHour }
+    if (i == stops.lastIndex) return stops.last().second
+    val (a, ca) = stops[i]
+    val (b, cb) = stops[i + 1]
+    return lerp(ca, cb, ((pctPerHour - a) / (b - a)).toFloat())
 }
 
-/** Cuts [start, end] into clock-aligned stretches (1, 5, 10, 15, 30 minutes, or 1–4 hours), at most 24, so bars stay put as time passes. */
-fun buildSlots(start: Long, end: Long, points: List<LevelSample>, states: PhoneStates): List<Slot> {
-    val minute = 60_000L
-    val step = longArrayOf(1, 5, 10, 15, 30, 60, 120, 240).map { it * minute }.firstOrNull { (end - start) / it < 24 } ?: (240 * minute)
-    val zone = java.util.TimeZone.getDefault()
-    fun floor(t: Long): Long { val off = zone.getOffset(t); return (t + off) / step * step - off }
-    fun levelAt(t: Long) = points.lastOrNull { it.atMillis <= t }?.level ?: points.firstOrNull()?.level ?: 0
-    val out = ArrayList<Slot>()
-    var a = floor(start)
-    while (a < end) {
-        val from = maxOf(a, start)
-        val to = minOf(a + step, end)
-        val r = listOf(Span(from, to))
-        out += Slot(from, to, levelAt(from), levelAt(to), Timeline.overlapMs(states.charging, r) * 2 > to - from, Timeline.overlapMs(states.screenOn, r), Timeline.overlapMs(states.screenOff, r))
-        a += step
+/** The graph's line: evenly spaced points with the level, how fast it was falling, and whether it was charging. */
+class Curve(val t: LongArray, val level: FloatArray, val rate: DoubleArray, val charging: BooleanArray) {
+    val size get() = t.size
+    fun indexAt(time: Long) = ((time - t.first()).toDouble() / (t.last() - t.first()).coerceAtLeast(1) * (size - 1)).toInt().coerceIn(0, size - 1)
+
+    /** The stretch where the battery fell fastest, if it fell at all. */
+    fun fastest(): Int? = (0 until size).filter { !charging[it] && rate[it] > 0.5 }.maxByOrNull { rate[it] }
+}
+
+fun buildCurve(points: List<LevelSample>, start: Long, end: Long, charging: List<Span>, n: Int = 160): Curve? {
+    val pts = points.sortedBy { it.atMillis }
+    if (pts.isEmpty() || end <= start) return null
+    // Readings come in 1% steps; joining them with straight lines shows the slope instead of stairs.
+    fun levelAt(x: Long): Float {
+        val i = pts.indexOfLast { it.atMillis <= x }
+        if (i < 0) return pts.first().level.toFloat()
+        if (i == pts.lastIndex) return pts[i].level.toFloat()
+        val a = pts[i]
+        val b = pts[i + 1]
+        return a.level + (b.level - a.level) * ((x - a.atMillis).toFloat() / (b.atMillis - a.atMillis).coerceAtLeast(1))
     }
-    return out
+    val t = LongArray(n) { start + (end - start) * it / (n - 1) }
+    val level = FloatArray(n) { levelAt(t[it]) }
+    val k = (1_200_000L * (n - 1) / (end - start)).toInt().coerceAtLeast(1) // about 20 minutes either side
+    val rate = DoubleArray(n) {
+        val a = (it - k).coerceAtLeast(0)
+        val b = (it + k).coerceAtMost(n - 1)
+        (level[a] - level[b]) / ((t[b] - t[a]).coerceAtLeast(1) / 3_600_000.0)
+    }
+    return Curve(t, level, rate, BooleanArray(n) { i -> charging.any { t[i] in it } })
+}
+
+private val glowPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+    style = android.graphics.Paint.Style.STROKE
+    strokeCap = android.graphics.Paint.Cap.ROUND
+}
+
+/** A soft blurred copy of a line under the sharp one, for the neon look on a black screen. */
+fun DrawScope.glowLine(color: Color, from: Offset, to: Offset, width: Float, blur: Float) {
+    glowPaint.color = color.toArgb()
+    glowPaint.strokeWidth = width
+    glowPaint.maskFilter = android.graphics.BlurMaskFilter(blur, android.graphics.BlurMaskFilter.Blur.NORMAL)
+    drawIntoCanvas { it.nativeCanvas.drawLine(from.x, from.y, to.x, to.y, glowPaint) }
 }
 
 /**
- * The phone's day in two bar charts, like the battery screens on iPhone and Pixel: battery level on top
- * (green, red when low, pale green while charging) and screen activity below (dark blue on, light blue off).
- * With [onSelect], tapping a bar selects that stretch and dims the rest.
+ * Battery level over time as a glowing line: it climbs while charging (green) and falls while on battery,
+ * colored by how fast it falls. Below 20% it turns red. Plug-in and unplug points are marked, and a strip
+ * underneath shows when the screen was on or off. Drag or tap to read any moment.
  */
 @Composable
-fun UsageBars(
-    slots: List<Slot>,
+fun GlowGraph(
+    curve: Curve,
+    states: PhoneStates,
+    marks: List<Pair<Long, Boolean>>,
+    selected: Long?,
+    onSelect: (Long?) -> Unit,
     modifier: Modifier = Modifier,
-    selected: Int? = null,
-    onSelect: ((Int?) -> Unit)? = null,
-    levelHeight: Dp = 150.dp,
-    activityHeight: Dp = 84.dp,
+    height: Dp = 230.dp,
 ) {
-    if (slots.isEmpty()) return
     val measurer = rememberTextMeasurer()
     val haptic = LocalHapticFeedback.current
+    val label = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
     val grid = MaterialTheme.colorScheme.outlineVariant
     val track = MaterialTheme.colorScheme.surfaceContainerHighest
-    val label = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
-    val gutter = 36.dp
-    val touch = if (onSelect == null) Modifier else Modifier.pointerInput(slots.size, selected) {
-        detectTapGestures { o ->
-            val i = (o.x / (size.width - gutter.toPx()) * slots.size).toInt()
-            if (i in slots.indices) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onSelect(if (i == selected) null else i) }
-        }
-    }
-    fun DrawScope.bars(h: Float, draw: DrawScope.(i: Int, x: Float, w: Float) -> Unit) {
-        val plot = size.width - gutter.toPx()
-        val slotW = plot / slots.size
-        val w = (slotW * 0.7f).coerceAtMost(18.dp.toPx())
-        slots.indices.forEach { i -> draw(i, i * slotW + (slotW - w) / 2, w) }
-    }
-    fun DrawScope.axis(text: String, y: Float) {
-        val l = measurer.measure(text, label)
-        drawText(l, topLeft = Offset(size.width - gutter.toPx() + 6.dp.toPx(), (y - l.size.height / 2f).coerceIn(0f, size.height - l.size.height)))
-    }
-    fun alpha(i: Int) = if (selected == null || selected == i) 1f else 0.3f
+    val gutter = 34.dp
+    val reveal = remember(curve.t.first()) { Animatable(0f) }
+    LaunchedEffect(reveal) { reveal.animateTo(1f, tween(1200, easing = FastOutSlowInEasing)) }
+    val pulse by rememberInfiniteTransition(label = "pulse").animateFloat(0f, 1f, infiniteRepeatable(tween(1800), RepeatMode.Restart), label = "p")
+    val selIdx = selected?.let { curve.indexAt(it) }
+    LaunchedEffect(selIdx?.let { curve.level[it].toInt() }) { if (selIdx != null) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
 
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Battery level", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Canvas(Modifier.fillMaxWidth().height(levelHeight).then(touch)) {
-            val plot = size.width - gutter.toPx()
-            for (lvl in intArrayOf(100, 50, 0)) {
-                val y = size.height * (100 - lvl) / 100f
-                drawLine(grid, Offset(0f, y), Offset(plot, y), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 8f)))
-                axis("$lvl%", y)
+    fun timeAt(x: Float, width: Float) = curve.t.first() + ((x / width).coerceIn(0f, 1f) * (curve.t.last() - curve.t.first())).toLong()
+    Canvas(
+        modifier.fillMaxWidth().height(height)
+            .pointerInput(curve) { detectTapGestures { o -> onSelect(timeAt(o.x, size.width - gutter.toPx())) } }
+            .pointerInput(curve) {
+                detectHorizontalDragGestures(onDragStart = { o -> onSelect(timeAt(o.x, size.width - gutter.toPx())) }) { change, _ ->
+                    change.consume()
+                    onSelect(timeAt(change.position.x, size.width - gutter.toPx()))
+                }
+            },
+    ) {
+        val plotW = size.width - gutter.toPx()
+        val top = 22.dp.toPx()
+        val stripH = 10.dp.toPx()
+        val bottom = size.height - stripH - 26.dp.toPx()
+        val gh = bottom - top
+        fun x(i: Int) = plotW * i / (curve.size - 1)
+        fun xt(time: Long) = plotW * ((time - curve.t.first()).toFloat() / (curve.t.last() - curve.t.first()).coerceAtLeast(1))
+        fun y(level: Float) = top + gh * (100f - level.coerceIn(0f, 100f)) / 100f
+        fun colorAt(i: Int) = when {
+            curve.charging[i] -> Green
+            curve.level[i] <= 20f -> Red
+            else -> drainColor(curve.rate[i])
+        }
+
+        // Low-battery zone and guides
+        drawRect(Red.copy(alpha = 0.07f), Offset(0f, y(20f)), Size(plotW, bottom - y(20f)))
+        for (lvl in intArrayOf(100, 50, 20, 0)) {
+            val c = if (lvl == 20) Red.copy(alpha = 0.5f) else grid
+            drawLine(c, Offset(0f, y(lvl.toFloat())), Offset(plotW, y(lvl.toFloat())), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 9f)))
+            val l = measurer.measure("$lvl%", if (lvl == 20) label.copy(color = Red) else label)
+            drawText(l, topLeft = Offset(plotW + 6.dp.toPx(), y(lvl.toFloat()) - l.size.height / 2f))
+        }
+
+        clipRect(right = plotW * reveal.value + 12.dp.toPx()) {
+            // Soft fill under the line, then the glow, then the sharp line
+            for (i in 1 until curve.size) {
+                val c = colorAt(i)
+                val p = Path().apply {
+                    moveTo(x(i - 1), y(curve.level[i - 1])); lineTo(x(i), y(curve.level[i])); lineTo(x(i), bottom); lineTo(x(i - 1), bottom); close()
+                }
+                drawPath(p, Brush.verticalGradient(listOf(c.copy(alpha = 0.30f), c.copy(alpha = 0f)), startY = y(curve.level[i]), endY = bottom))
             }
-            bars(size.height) { i, x, w ->
-                val s = slots[i]
-                val c = when { s.charging -> ChargingBar; s.level <= 20 -> Red; else -> Green }
-                val top = size.height * (100 - s.level.coerceIn(1, 100)) / 100f
-                drawRoundRect(c.copy(alpha = c.alpha * alpha(i)), Offset(x, top), Size(w, size.height - top), CornerRadius(w / 3))
+            for (i in 1 until curve.size) glowLine(colorAt(i).copy(alpha = 0.75f), Offset(x(i - 1), y(curve.level[i - 1])), Offset(x(i), y(curve.level[i])), 6.dp.toPx(), 7.dp.toPx())
+            for (i in 1 until curve.size) drawLine(colorAt(i), Offset(x(i - 1), y(curve.level[i - 1])), Offset(x(i), y(curve.level[i])), 2.5.dp.toPx(), StrokeCap.Round)
+
+            // Plug-in and unplug points
+            var lastLabelX = -1e9f
+            marks.sortedBy { it.first }.forEach { (time, plugged) ->
+                val mx = xt(time)
+                val lv = curve.level[curve.indexAt(time)]
+                val c = if (plugged) Green else Color.White
+                drawLine(c.copy(alpha = 0.35f), Offset(mx, top - 4.dp.toPx()), Offset(mx, bottom), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 6f)))
+                drawCircle(c, 4.dp.toPx(), Offset(mx, y(lv)))
+                drawCircle(Color.Black, 2.dp.toPx(), Offset(mx, y(lv)))
+                if (mx - lastLabelX > 56.dp.toPx()) {
+                    val l = measurer.measure((if (plugged) "⚡ " else "⏏ ") + "${lv.toInt()}%", label.copy(color = c, fontWeight = FontWeight.Bold))
+                    drawText(l, topLeft = Offset((mx - l.size.width / 2f).coerceIn(0f, plotW - l.size.width), 0f))
+                    lastLabelX = mx
+                }
             }
         }
-        Spacer(Modifier.height(4.dp))
-        Text("Screen activity", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        val slotMs = slots.maxOf { it.ms }.coerceAtLeast(1) // a full stretch; the first and last may be shorter
-        Canvas(Modifier.fillMaxWidth().height(activityHeight).then(touch)) {
-            val plot = size.width - gutter.toPx()
-            for ((f, t) in listOf(0f to friendly(slotMs), 1f to "0")) {
-                val y = size.height * f
-                drawLine(grid, Offset(0f, y), Offset(plot, y), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 8f)))
-                axis(t, y)
-            }
-            bars(size.height) { i, x, w ->
-                val s = slots[i]
-                val on = size.height * s.onMs / slotMs
-                val off = size.height * s.offMs / slotMs
-                drawRoundRect(track.copy(alpha = 0.6f * alpha(i)), Offset(x, 0f), Size(w, size.height), CornerRadius(w / 3))
-                if (off > 0) drawRoundRect(ScreenOffColor.copy(alpha = alpha(i)), Offset(x, size.height - on - off), Size(w, off + on), CornerRadius(w / 3))
-                if (on > 0) drawRoundRect(ScreenOnColor.copy(alpha = alpha(i)), Offset(x, size.height - on), Size(w, on), CornerRadius(w / 3))
-            }
+
+        // Now: a pulsing dot at the end of the line
+        if (reveal.value > 0.98f) {
+            val end = Offset(x(curve.size - 1), y(curve.level.last()))
+            val c = colorAt(curve.size - 1)
+            drawCircle(c.copy(alpha = 0.35f * (1 - pulse)), 5.dp.toPx() + 12.dp.toPx() * pulse, end)
+            drawCircle(c, 5.dp.toPx(), end)
         }
-        Row(Modifier.fillMaxWidth().padding(end = gutter)) {
-            Text(time(slots.first().start), style = label)
-            Spacer(Modifier.weight(1f))
-            Text(time(slots[slots.size / 2].start), style = label)
-            Spacer(Modifier.weight(1f))
-            Text(time(slots.last().end), style = label)
+
+        // Screen on / off / charging strip
+        val sy = size.height - stripH - 18.dp.toPx()
+        drawRoundRect(track, Offset(0f, sy), Size(plotW, stripH), CornerRadius(stripH / 2))
+        fun strip(spans: List<Span>, c: Color) = spans.forEach {
+            val a = xt(it.start).coerceIn(0f, plotW)
+            val b = xt(it.end).coerceIn(0f, plotW)
+            if (b - a > 0.5f) drawRect(c, Offset(a, sy), Size(b - a, stripH))
+        }
+        clipRect(right = plotW * reveal.value) {
+            strip(states.screenOff, ScreenOffColor); strip(states.screenOn, ScreenOnColor); strip(states.charging, Green)
+        }
+
+        // Times along the bottom
+        listOf(0f, 0.5f, 1f).forEach { f ->
+            val l = measurer.measure(time(curve.t.first() + ((curve.t.last() - curve.t.first()) * f).toLong()), label)
+            drawText(l, topLeft = Offset((plotW * f - l.size.width * f), size.height - l.size.height))
+        }
+
+        // The moment being read
+        if (selIdx != null) {
+            val sx = x(selIdx)
+            val sp = Offset(sx, y(curve.level[selIdx]))
+            val c = colorAt(selIdx)
+            drawLine(Color.White.copy(alpha = 0.55f), Offset(sx, top - 6.dp.toPx()), Offset(sx, sy + stripH), 1.5.dp.toPx())
+            glowLine(c, sp, sp, 14.dp.toPx(), 10.dp.toPx())
+            drawCircle(Color.White, 6.dp.toPx(), sp)
+            drawCircle(c, 4.dp.toPx(), sp)
         }
     }
 }
 
-/** A small battery outline filled to [level], like the status bar icon. */
+/** A small gradient pill: the drain colors from slow to fast. */
 @Composable
-fun BatteryGlyph(level: Int, charging: Boolean, modifier: Modifier = Modifier) {
-    val outline = MaterialTheme.colorScheme.onSurface
-    val fill = when { charging -> Green; level <= 20 -> Red; else -> Green }
-    Canvas(modifier.size(64.dp, 30.dp)) {
-        val nub = 4.dp.toPx()
-        val body = Size(size.width - nub - 2.dp.toPx(), size.height)
-        val stroke = 2.dp.toPx()
-        drawRoundRect(outline.copy(alpha = 0.5f), Offset.Zero, body, CornerRadius(8.dp.toPx()), style = Stroke(stroke))
-        drawRoundRect(outline.copy(alpha = 0.5f), Offset(body.width + 2.dp.toPx(), size.height * 0.32f), Size(nub, size.height * 0.36f), CornerRadius(2.dp.toPx()))
-        val pad = 4.dp.toPx()
-        drawRoundRect(fill, Offset(pad, pad), Size((body.width - 2 * pad) * level.coerceIn(0, 100) / 100f, body.height - 2 * pad), CornerRadius(5.dp.toPx()))
-    }
+fun DrainKey() = Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Text("Slow", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Box(Modifier.size(54.dp, 8.dp).background(Brush.horizontalGradient(listOf(DrainSlow, DrainMid, DrainFast, Red)), CircleShape))
+    Text("Fast drain", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable

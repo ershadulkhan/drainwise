@@ -59,7 +59,10 @@ fun runUsageLine(s: AppRunStat) = listOfNotNull(
 
 /** One app in a run: name, score, battery %, when it ran, and its times. */
 @Composable
-fun RunAppRow(s: AppRunStat, window: UsageWindow?, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+fun RunAppRow(s: AppRunStat, window: UsageWindow?, modifier: Modifier = Modifier, mode: Int = 0, onClick: (() -> Unit)? = null) {
+    // mode: 0 everything, 1 only while on screen, 2 only while the screen was off
+    val pct = when (mode) { 1 -> s.onScreenPct; 2 -> s.lockedPct; else -> s.totalPct }
+    val pctColor = when (mode) { 1 -> ScreenOnColor; 2 -> ScreenOffColor; else -> MaterialTheme.colorScheme.onSurface }
     val g = LocalContext.current.graph
     val act = window?.apps?.get(s.pkg)
     Row(
@@ -71,7 +74,7 @@ fun RunAppRow(s: AppRunStat, window: UsageWindow?, modifier: Modifier = Modifier
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                 Text(g.catalog.meta(s.pkg).label, style = MaterialTheme.typography.titleSmall, maxLines = 1, modifier = Modifier.weight(1f))
                 ScoreChip(s.score)
-                Text("%.1f%%".format(Locale.ROOT, s.totalPct), style = MaterialTheme.typography.titleMedium.merge(Tabular), fontWeight = FontWeight.Bold)
+                Text("%.1f%%".format(Locale.ROOT, pct), style = MaterialTheme.typography.titleMedium.merge(Tabular), fontWeight = FontWeight.Bold, color = pctColor)
             }
             if (window != null) ActivityStrip(act?.onScreen.orEmpty(), act?.background.orEmpty(), window.start, window.end, height = 10.dp)
             Muted(runUsageLine(s))
@@ -97,3 +100,6 @@ fun ScoreExplained(s: AppRunStat) {
     )
     lines.forEach { Text("•  $it", style = MaterialTheme.typography.bodyMedium, color = Color.Unspecified) }
 }
+
+/** Drainwise itself, release and test builds: its own monitor would only take blame from real apps. */
+val OwnPackages = setOf("app.drainwise", "app.drainwise.debug")

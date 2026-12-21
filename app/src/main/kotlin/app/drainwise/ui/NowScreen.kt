@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.heightIn
 import app.drainwise.domain.Timeline
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
@@ -61,12 +62,16 @@ import java.util.Locale
 fun NowScreen(modifier: Modifier, onOpenApps: () -> Unit = {}) {
     val g = LocalContext.current.graph
     val self = LocalContext.current.packageName
-    var selected by remember { mutableStateOf<Int?>(null) }
+    var selected by remember { mutableStateOf<Long?>(null) }
+    var range by remember { mutableStateOf(0) }
+    var appMode by remember { mutableStateOf(0) }
     val sessions by remember { g.ledger.sessionsFlow() }.collectAsStateWithLifecycle(emptyList())
     val open = sessions.firstOrNull { it.isOpen }
     val run = sessions.firstOrNull { it.type == SessionType.DISCHARGE } // the last battery run, finished or not
     val start = run?.startMillis ?: open?.startMillis
     val now by tickingNow()
+    // Since unplug, or a fixed look-back so charging stretches show the line climbing too.
+    val from = remember(range, start) { if (range == 0) start else System.currentTimeMillis() - (if (range == 1) 24 else 72) * 3_600_000L }
     val snap by produceState<BatterySnapshot?>(null) {
         while (true) {
             value = g.battery.snapshot()
@@ -78,23 +83,24 @@ fun NowScreen(modifier: Modifier, onOpenApps: () -> Unit = {}) {
     var window by remember { mutableStateOf<UsageWindow?>(null) }
     var runStats by remember { mutableStateOf<SessionStats?>(null) }
     var openStats by remember { mutableStateOf<SessionStats?>(null) }
-    LaunchedEffect(start, open?.id, snap?.level, snap?.plugged, capacity) {
-        while (start != null) {
+    LaunchedEffect(from, open?.id, snap?.level, snap?.plugged, capacity) {
+        selected = null
+        while (from != null) {
             val t = System.currentTimeMillis()
-            window = g.apps.window(start, t)
+            window = g.apps.window(from, t)
             runStats = run?.let { g.ledger.stats(it, t, snap, capacity) }
             openStats = open?.let { if (it.id == run?.id) runStats else g.ledger.stats(it, t, snap, capacity) }
             delay(30_000)
         }
     }
-    val samples by remember(start) { g.dao.samplesFlow(start ?: Long.MAX_VALUE) }.collectAsStateWithLifecycle(emptyList())
+    val samples by remember(from) { g.dao.samplesFlow(from ?: Long.MAX_VALUE) }.collectAsStateWithLifecycle(emptyList())
 
     LazyColumn(modifier.padding(horizontal = Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {
         item { ScreenTitle("Battery", "${profile.manufacturer} ${profile.marketName ?: profile.model}") }
         item { SetupChecklist() }
         val w = window
-        if (start != null && w == null) { item { Muted("Loading…") }; return@LazyColumn }
-        if (start == null || w == null) {
+        if (from != null && w == null) { item { Muted("Loading…") }; return@LazyColumn }
+        if (from == null || w == null) {
             item {
                 Card {
                     Heading(Icons.Rounded.BatteryStd, "Getting ready")
@@ -107,71 +113,87 @@ fun NowScreen(modifier: Modifier, onOpenApps: () -> Unit = {}) {
         val level = snap?.level ?: samples.lastOrNull()?.level ?: open?.startLevel ?: 0
         // The user is looking at the screen, so it is on now: stretch the last reading to this second.
         val screenOn = w.screenOn + Span(w.end, now)
-        val chargeSpans = sessions.filter { it.type == SessionType.CHARGE && (it.endMillis ?: now) > start }
-            .map { Span(maxOf(start, it.startMillis), it.endMillis ?: now) }
-        val states = PhoneStates.of(start, now, screenOn, chargeSpans)
-        val points = listOf(LevelSample(start, run?.startLevel ?: level, false)) + samples.map { it.toDomainSample() } + LevelSample(now, level, charging)
+        val chargeRaw = sessions.filter { it.type == SessionType.CHARGE && (it.endMillis ?: now) > from }
+        val chargeSpans = chargeRaw.map { Span(maxOf(from, it.startMillis), it.endMillis ?: now) }
+        val marks = chargeRaw.flatMap { c -> listOfNotNull((c.startMillis to true).takeIf { c.startMillis > from }, c.endMillis?.let { it to false }) }
+        val states = PhoneStates.of(if (range == 0) from else samples.firstOrNull()?.atMillis ?: from, now, screenOn, chargeSpans)
+        val firstLevel = if (range == 0) run?.startLevel ?: level else samples.firstOrNull()?.level ?: level
+        // A look-back starts at the first real reading, so nothing before it is made up.
+        val graphFrom = if (range == 0) from else samples.firstOrNull()?.atMillis ?: from
+        val points = listOf(LevelSample(graphFrom, firstLevel, false)) + samples.map { it.toDomainSample() } + LevelSample(now, level, charging)
         fun levelAt(t: Long) = points.lastOrNull { it.atMillis <= t }?.level ?: points.first().level
         fun dropIn(spans: List<Span>) = spans.sumOf { (levelAt(it.start) - levelAt(it.end)).coerceAtLeast(0) }
-        val slots = buildSlots(start, now, points, states)
-        val pick = selected?.let { slots.getOrNull(it) }
+        val curve = buildCurve(points, graphFrom, now, chargeSpans)
+        val rateNow = curve?.rate?.last() ?: 0.0
 
-        // 1. Level, the two bar charts and the totals, in one card
+        // 1. Level, glowing
         item {
-            Card {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("$level%", style = MaterialTheme.typography.displayMedium.merge(Tabular), fontWeight = FontWeight.Bold)
-                        Text(
-                            if (charging) "Charging" else "On battery for ${friendly(now - start)}",
-                            style = MaterialTheme.typography.titleMedium, color = if (charging) Green else MaterialTheme.colorScheme.onSurface,
-                        )
-                        Muted("Unplugged at ${time(start)} with ${run?.startLevel ?: level}%")
+            Card(glow = true) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.l)) {
+                    BatteryRing(level, charging, size = 116.dp) {
+                        Text("$level%", style = MaterialTheme.typography.headlineMedium.merge(Tabular), fontWeight = FontWeight.Bold)
                     }
-                    BatteryGlyph(level, charging)
-                }
-                Spacer(Modifier.height(Space.xs))
-                UsageBars(slots, selected = selected, onSelect = { selected = it })
-                if (pick == null) Muted("Tap a bar to see that time and the apps used in it.")
-                else Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest, shape = RoundedCornerShape(14.dp)) {
-                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("${time(pick.start)} – ${time(pick.end)}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            listOf(
-                                if (pick.charging) "Charging" else "Battery ${pick.fromLevel}% → ${pick.level}%",
-                                "screen on ${friendly(pick.onMs)}",
-                                "off ${friendly(pick.offMs)}",
-                            ).joinToString("  ·  "),
-                            style = MaterialTheme.typography.bodyMedium,
+                            if (charging) "Charging" else "On battery",
+                            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = if (charging) Green else MaterialTheme.colorScheme.onSurface,
                         )
+                        Muted(if (charging) "Plugged in" else "${friendly(now - (start ?: now))} since unplug, from ${run?.startLevel ?: level}%")
+                        val (txt, c) = when {
+                            charging && -rateNow < 0.5 -> "Holding at $level%" to Green // e.g. a phone that stops at 80% to protect the battery
+                            charging -> "+%.0f%% per hour".format(Locale.ROOT, -rateNow) to Green
+                            rateNow > 0.3 -> "−%.1f%% per hour now".format(Locale.ROOT, rateNow) to drainColor(rateNow)
+                            else -> "Barely draining" to DrainSlow
+                        }
+                        Text(txt, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = c,
+                            modifier = Modifier.background(c.copy(alpha = 0.14f), RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 4.dp))
                     }
-                }
-                HorizontalDivider()
-                val sel = pick?.let { listOf(Span(it.start, it.end)) }
-                val on = sel?.let { Timeline.intersect(states.screenOn, it) } ?: states.screenOn
-                val off = sel?.let { Timeline.intersect(states.screenOff, it) } ?: states.screenOff
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                    BigStat(ScreenOnColor, "Screen on", friendly(on.sumOf { it.ms }), "used ${dropIn(on)}%", Modifier.weight(1f))
-                    BigStat(ScreenOffColor, "Screen off", friendly(off.sumOf { it.ms }), "used ${dropIn(off)}%", Modifier.weight(1f))
-                    if (pick == null && states.chargingMs > 0) BigStat(Green, "Charging", friendly(states.chargingMs), "", Modifier.weight(0.8f))
                 }
             }
         }
 
-        // 2. Battery use by app, for the whole run or the bar you tapped
-        val scopeWindow = pick?.let { w.slice(it.start, it.end) } ?: w
-        val runApps = RunApps.of(scopeWindow, points, chargeSpans, exclude = setOf(self))
+        // 2. The graph
         item {
             Card {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Battery use by app", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    if (pick != null) TextButton(onClick = { selected = null }) { Text("Show all") }
+                Text("Battery level", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Segmented(listOf("Since unplug", "24 hours", "3 days"), range) { range = it }
+                if (curve != null) {
+                    MomentPanel(curve, states, w, selected, onSelect = { selected = it })
+                    GlowGraph(curve, states, marks, selected, onSelect = { selected = it })
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        DrainKey(); Key(Green, "Charging")
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(Space.l)) { Key(ScreenOnColor, "Screen on"); Key(ScreenOffColor, "Screen off") }
                 }
-                Muted(if (pick != null) "${time(pick.start)} – ${time(pick.end)}" else "Since you unplugged")
-                if (runApps.isEmpty()) Muted("No app use in this time.")
-                runApps.take(6).forEachIndexed { i, st ->
+                HorizontalDivider()
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+                    BigStat(ScreenOnColor, "Screen on", friendly(states.screenOnMs), "used ${dropIn(states.screenOn)}%", Modifier.weight(1f))
+                    BigStat(ScreenOffColor, "Screen off", friendly(states.screenOffMs), "used ${dropIn(states.screenOff)}%", Modifier.weight(1f))
+                    if (states.chargingMs > 0) BigStat(Green, "Charging", friendly(states.chargingMs), "", Modifier.weight(0.8f))
+                }
+            }
+        }
+
+        // 3. Which apps used it, screen on or off
+        val runApps = RunApps.of(w, points, chargeSpans, exclude = OwnPackages)
+        val shown = when (appMode) {
+            1 -> runApps.filter { it.onScreenPct > 0.05 }.sortedByDescending { it.onScreenPct }
+            2 -> runApps.filter { it.lockedBackgroundMs > 0 }.sortedByDescending { it.lockedPct }
+            else -> runApps
+        }
+        item {
+            Card {
+                Text("Battery use by app", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Segmented(listOf("All", "Screen on", "Screen off"), appMode) { appMode = it }
+                Muted(when (appMode) {
+                    1 -> "Battery used while each app was on screen."
+                    2 -> "Apps that kept working with the screen off, and their share of that drain."
+                    else -> "Everything each app used, screen on and off."
+                })
+                if (shown.isEmpty()) Muted("No app use in this time.")
+                shown.take(6).forEachIndexed { i, st ->
                     if (i > 0) HorizontalDivider()
-                    RunAppRow(st, scopeWindow, onClick = onOpenApps)
+                    RunAppRow(st, w, mode = appMode, onClick = onOpenApps)
                 }
                 TextButton(onClick = onOpenApps, modifier = Modifier.fillMaxWidth()) {
                     Text("All apps, scores and how to stop them")
@@ -180,7 +202,7 @@ fun NowScreen(modifier: Modifier, onOpenApps: () -> Unit = {}) {
             }
         }
 
-        // 3. Small facts
+        // 4. Small facts
         item {
             val cal = g.settings.calibration
             val ma = snap?.currentRaw?.let { raw -> cal?.milliAmps(raw) }
@@ -193,6 +215,39 @@ fun NowScreen(modifier: Modifier, onOpenApps: () -> Unit = {}) {
             }
         }
         item { Spacer(Modifier.height(Space.s)) }
+    }
+}
+
+/** Above the graph: the moment under your finger, or where the battery fell fastest. Fixed height so the graph never jumps. */
+@Composable
+private fun MomentPanel(curve: Curve, states: PhoneStates, w: UsageWindow, selected: Long?, onSelect: (Long?) -> Unit) {
+    val g = LocalContext.current.graph
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(18.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+            val i = selected?.let { curve.indexAt(it) } ?: curve.fastest()
+            if (i == null) { Muted("Tap or drag across the graph to see any moment."); return@Row }
+            val t = curve.t[i]
+            val charging = curve.charging[i]
+            val c = if (charging) Green else drainColor(curve.rate[i])
+            val pkg = w.appAt(t)
+            Box(Modifier.size(10.dp).background(c, CircleShape))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                if (selected == null) Text("FASTEST DRAIN", style = MaterialTheme.typography.labelSmall, color = c, fontWeight = FontWeight.Bold)
+                Text(
+                    "${time(t)} · ${curve.level[i].toInt()}%",
+                    style = MaterialTheme.typography.titleSmall.merge(Tabular), fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    if (charging) "Charging +%.0f%% per hour".format(Locale.ROOT, -curve.rate[i].coerceAtMost(0.0))
+                    else "Draining %.1f%% per hour".format(Locale.ROOT, curve.rate[i].coerceAtLeast(0.0)),
+                    style = MaterialTheme.typography.bodyMedium, color = c, fontWeight = FontWeight.SemiBold,
+                )
+                Muted(states.at(t).first + (pkg?.let { " · ${g.catalog.meta(it).label}" } ?: ""))
+            }
+            pkg?.let { AppIcon(it, 30.dp) }
+            if (selected != null) TextButton(onClick = { onSelect(null) }) { Text("Clear") }
+            else TextButton(onClick = { onSelect(t) }) { Text("Show") }
+        }
     }
 }
 

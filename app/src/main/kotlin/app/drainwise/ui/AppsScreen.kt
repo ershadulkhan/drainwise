@@ -99,7 +99,7 @@ fun AppsScreen(modifier: Modifier) {
         value = if (scopeIdx == 0) {
             val run = sessions.firstOrNull { it.type == SessionType.DISCHARGE }
             val w = run?.let { g.apps.window(it.startMillis, it.endMillis ?: now) }
-            runStats = if (run == null || w == null) emptyList() else RunApps.of(w, runLevels(g, run, now, level), exclude = setOf(ctx.packageName))
+            runStats = if (run == null || w == null) emptyList() else RunApps.of(w, runLevels(g, run, now, level), exclude = OwnPackages)
             emptyList<AppDrain>() to w
         } else {
             // batterystats counts since the last full charge; match it with the last charge session that ended near full

@@ -129,7 +129,9 @@ private fun SessionCard(s: Session) {
             value = g.apps.window(s.startMillis, end)
         }
         val states = PhoneStates.of(s.startMillis, end, win?.screenOn.orEmpty(), if (charge) listOf(app.drainwise.domain.Span(s.startMillis, end)) else emptyList())
-        if (samples.isNotEmpty()) UsageBars(buildSlots(s.startMillis, end, samples, states), levelHeight = 96.dp, activityHeight = 56.dp)
+        var picked by remember(s.id) { mutableStateOf<Long?>(null) }
+        val curve = remember(samples, states) { buildCurve(samples, s.startMillis, end, states.charging) }
+        if (curve != null) GlowGraph(curve, states, emptyList(), picked, { picked = it }, height = 170.dp)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
             StateStat(ScreenOnColor, "Screen on", friendly(st.screenOnMs), Modifier.weight(1f))
             StateStat(if (charge) Green else ScreenOffColor, if (charge) "Charging time" else "Screen off", friendly(if (charge) st.elapsedMs else st.screenOffMs), Modifier.weight(1f))
@@ -138,7 +140,7 @@ private fun SessionCard(s: Session) {
         if (!expanded && !charge) Muted("Tap to see which apps used this run")
         if (expanded && !charge) {
             val w = win
-            val apps = remember(w, samples) { if (w == null || samples.size < 2) null else app.drainwise.domain.RunApps.of(w, samples, exclude = setOf(self)) }
+            val apps = remember(w, samples) { if (w == null || samples.size < 2) null else app.drainwise.domain.RunApps.of(w, samples, exclude = OwnPackages) }
             var all by remember { mutableStateOf(false) }
             Caption("Apps in this run")
             when {

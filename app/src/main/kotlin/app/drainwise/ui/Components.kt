@@ -6,6 +6,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -82,13 +88,18 @@ import app.drainwise.domain.RiskTier
 import app.drainwise.graph
 import kotlinx.coroutines.delay
 
-// Meaning colours stay fixed whatever the wallpaper, so green always means charging and blue always draining.
-val Green = Color(0xFF34C759)
-val Amber = Color(0xFFFF9F0A)
-val Red = Color(0xFFFF453A)
-val Blue = Color(0xFF0A84FF)
-val ScreenOnColor = Color(0xFF0A84FF)
-val ScreenOffColor = Color(0xFF8CCBFF)
+// Meaning colours stay fixed whatever the wallpaper, tuned to glow on a black (AMOLED) screen.
+val Green = Color(0xFF3DF58A)
+val Amber = Color(0xFFFFB13D)
+val Red = Color(0xFFFF3D5A)
+val Blue = Color(0xFF5B8CFF)
+val ScreenOnColor = Color(0xFFFFC24D)
+val ScreenOffColor = Color(0xFF5B63B7)
+val DrainSlow = Color(0xFF3DD6FF)
+val DrainMid = Color(0xFF9C6BFF)
+val DrainFast = Color(0xFFFF4FA3)
+/** The accent sweep used for glows and highlights. */
+val GlowSweep = listOf(DrainSlow, DrainMid, DrainFast)
 
 /** 4 dp spacing scale. */
 object Space {
@@ -122,13 +133,17 @@ fun friendly(ms: Long): String {
 
 @Composable
 fun DrainwiseTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    val ctx = LocalContext.current
-    val scheme = when {
-        Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
-        dark -> darkColorScheme(primary = Color(0xFF7CDB9A), secondary = Color(0xFF8FB5FF), background = Color(0xFF0B0D10), surface = Color(0xFF0B0D10))
-        else -> lightColorScheme(primary = Color(0xFF136C34), secondary = Color(0xFF2A5BC7), background = Color(0xFFF7F8FA), surface = Color(0xFFF7F8FA))
-    }
+    // Always dark with a true-black background: pixels that are off cost nothing on an AMOLED screen.
+    val scheme = darkColorScheme(
+        primary = Color(0xFF8AB4FF), onPrimary = Color.Black, primaryContainer = Color(0xFF1C2A55), onPrimaryContainer = Color(0xFFD9E2FF),
+        secondary = Color(0xFFC58AFF), secondaryContainer = Color(0xFF221B40), onSecondaryContainer = Color(0xFFE6DCFF),
+        tertiary = DrainFast,
+        background = Color.Black, onBackground = Color(0xFFF2F3F7), surface = Color.Black, onSurface = Color(0xFFF2F3F7),
+        surfaceVariant = Color(0xFF17191F), onSurfaceVariant = Color(0xFF9AA0AE),
+        surfaceContainerLowest = Color.Black, surfaceContainerLow = Color(0xFF07080A), surfaceContainer = Color(0xFF0C0D11),
+        surfaceContainerHigh = Color(0xFF14161B), surfaceContainerHighest = Color(0xFF1C1F26),
+        outline = Color(0xFF3A3F4B), outlineVariant = Color(0xFF22252D),
+    )
     val base = MaterialTheme.typography
     val type = base.copy(
         displayLarge = base.displayLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = (-2).sp),
@@ -148,11 +163,27 @@ fun ScreenTitle(title: String, subtitle: String? = null) {
     }
 }
 
+/** A near-black card with a hairline edge. [glow] adds a soft colored halo for the one card that matters most. */
 @Composable
-fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(Space.m), content = content)
-    }
+fun Card(modifier: Modifier = Modifier, glow: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(26.dp)
+    val edge = if (glow) Brush.linearGradient(GlowSweep.map { it.copy(alpha = 0.55f) })
+    else Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.10f), Color.White.copy(alpha = 0.03f)))
+    Column(
+        modifier.fillMaxWidth()
+            .then(if (glow) Modifier.drawBehind { halo(26.dp.toPx()) } else Modifier)
+            .clip(shape).background(MaterialTheme.colorScheme.surfaceContainer).border(1.dp, edge, shape)
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(Space.m), content = content,
+    )
+}
+
+private val haloPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.halo(radius: Float) {
+    haloPaint.shader = android.graphics.LinearGradient(0f, 0f, size.width, size.height, GlowSweep.map { it.copy(alpha = 0.28f).toArgb() }.toIntArray(), null, android.graphics.Shader.TileMode.CLAMP)
+    haloPaint.maskFilter = android.graphics.BlurMaskFilter(22.dp.toPx(), android.graphics.BlurMaskFilter.Blur.NORMAL)
+    drawIntoCanvas { it.nativeCanvas.drawRoundRect(6.dp.toPx(), 10.dp.toPx(), size.width - 6.dp.toPx(), size.height, radius, radius, haloPaint) }
 }
 
 @Composable
@@ -248,9 +279,10 @@ fun TileRow(content: @Composable RowScope.() -> Unit) =
 
 @Composable
 fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    val haptic = LocalHapticFeedback.current
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
         options.forEachIndexed { i, label ->
-            SegmentedButton(selected == i, { onSelect(i) }, SegmentedButtonDefaults.itemShape(i, options.size)) { Text(label, maxLines = 1) }
+            SegmentedButton(selected == i, { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onSelect(i) }, SegmentedButtonDefaults.itemShape(i, options.size)) { Text(label, maxLines = 1) }
         }
     }
 }
@@ -271,7 +303,12 @@ fun tickingNow(periodMs: Long = 1000): State<Long> = produceState(System.current
     }
 }
 
-/** Battery level as a ring, coloured by how full it is. */
+private val ringGlow = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+    style = android.graphics.Paint.Style.STROKE
+    strokeCap = android.graphics.Paint.Cap.ROUND
+}
+
+/** Battery level as a glowing ring, coloured by how full it is. */
 @Composable
 fun BatteryRing(level: Int, charging: Boolean, size: Dp = 168.dp, center: @Composable ColumnScope.() -> Unit) {
     val sweep by animateFloatAsState(level.coerceIn(0, 100) / 100f, tween(700), label = "ring")
@@ -283,7 +320,11 @@ fun BatteryRing(level: Int, charging: Boolean, size: Dp = 168.dp, center: @Compo
             val inset = stroke / 2
             val arc = Size(this.size.width - stroke, this.size.height - stroke)
             drawArc(track, 135f, 270f, false, Offset(inset, inset), arc, style = Stroke(stroke, cap = StrokeCap.Round))
-            drawArc(color, 135f, 270f * sweep, false, Offset(inset, inset), arc, style = Stroke(stroke, cap = StrokeCap.Round))
+            ringGlow.color = color.copy(alpha = 0.8f).toArgb()
+            ringGlow.strokeWidth = stroke
+            ringGlow.maskFilter = android.graphics.BlurMaskFilter(10.dp.toPx(), android.graphics.BlurMaskFilter.Blur.NORMAL)
+            drawIntoCanvas { it.nativeCanvas.drawArc(inset, inset, inset + arc.width, inset + arc.height, 135f, 270f * sweep, false, ringGlow) }
+            drawArc(Brush.sweepGradient(listOf(color.copy(alpha = 0.7f), color)), 135f, 270f * sweep, false, Offset(inset, inset), arc, style = Stroke(stroke, cap = StrokeCap.Round))
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally, content = center)
     }
