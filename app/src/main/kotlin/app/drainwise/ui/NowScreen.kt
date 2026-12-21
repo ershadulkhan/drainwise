@@ -99,7 +99,12 @@ fun NowScreen(modifier: Modifier, onOpenApps: () -> Unit = {}) {
         item { ScreenTitle("Battery", "${profile.manufacturer} ${profile.marketName ?: profile.model}") }
         item { SetupChecklist() }
         val w = window
-        if (from != null && w == null) { item { Muted("Loading…") }; return@LazyColumn }
+        if (from != null && w == null) {
+            // Placeholders shaped like the cards that are coming, so nothing jumps when they arrive
+            item { Box(Modifier.fillMaxWidth().height(150.dp).background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(26.dp))) }
+            item { Box(Modifier.fillMaxWidth().height(420.dp).background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(26.dp))) }
+            return@LazyColumn
+        }
         if (from == null || w == null) {
             item {
                 Card {
@@ -125,6 +130,16 @@ fun NowScreen(modifier: Modifier, onOpenApps: () -> Unit = {}) {
         fun dropIn(spans: List<Span>) = spans.sumOf { (levelAt(it.start) - levelAt(it.end)).coerceAtLeast(0) }
         val curve = buildCurve(points, graphFrom, now, chargeSpans)
         val rateNow = curve?.rate?.last() ?: 0.0
+        // Time left at the pace measured in this view, like AccuBattery's estimate: overall, all screen on, all screen off.
+        val onH = states.screenOnMs / 3_600_000.0
+        val offH = states.screenOffMs / 3_600_000.0
+        val onDrop = dropIn(states.screenOn)
+        val offDrop = dropIn(states.screenOff)
+        val left = if (onH + offH < 1.0 / 3 || onDrop + offDrop < 2) null else Triple(
+            level / ((onDrop + offDrop) / (onH + offH)),
+            if (onDrop > 0 && onH > 0.1) level / (onDrop / onH) else Double.NaN,
+            if (offDrop > 0 && offH > 0.25) level / (offDrop / offH) else Double.NaN,
+        )
 
         // 1. Level, glowing
         item {
@@ -139,6 +154,13 @@ fun NowScreen(modifier: Modifier, onOpenApps: () -> Unit = {}) {
                             style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = if (charging) Green else MaterialTheme.colorScheme.onSurface,
                         )
                         Muted(if (charging) "Plugged in" else "${friendly(now - (start ?: now))} since unplug, from ${run?.startLevel ?: level}%")
+                        if (!charging) left?.let { (all, on, off) ->
+                            Text("About ${long(all)} left", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            listOfNotNull(
+                                on.takeIf { it.isFinite() }?.let { "Screen on only ${long(it)}" },
+                                off.takeIf { it.isFinite() }?.let { "screen off only ${long(it)}" },
+                            ).joinToString(" · ").takeIf { it.isNotEmpty() }?.let { Muted(it.replaceFirstChar(Char::uppercase)) }
+                        }
                         val (txt, c) = when {
                             charging && -rateNow < 0.5 -> "Holding at $level%" to Green // e.g. a phone that stops at 80% to protect the battery
                             charging -> "+%.0f%% per hour".format(Locale.ROOT, -rateNow) to Green
@@ -162,9 +184,6 @@ fun NowScreen(modifier: Modifier, onOpenApps: () -> Unit = {}) {
                     GlowGraph(curve, states, marks, selected, onSelect = { selected = it }, appAt = { w.appAt(it) })
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         DrainKey(); Key(Green, "Charging")
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.l), verticalAlignment = Alignment.CenterVertically) {
-                        Muted("Tags mark the fastest drains, with the app on screen.")
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(Space.l)) { Key(ScreenOnColor, "Screen on"); Key(ScreenOffColor, "Screen off") }
                 }
@@ -209,7 +228,7 @@ fun NowScreen(modifier: Modifier, onOpenApps: () -> Unit = {}) {
         item {
             val cal = g.settings.calibration
             val ma = snap?.currentRaw?.let { raw -> cal?.milliAmps(raw) }
-            Card {
+            Column(Modifier.padding(horizontal = 18.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
                     MiniFact(if (charging) "Added" else "Used", openStats?.mah?.let { "%.0f mAh".format(Locale.ROOT, it) } ?: "—", Modifier.weight(1f))
                     MiniFact("Current", ma?.let { "%.0f mA".format(Locale.ROOT, it) } ?: "—", Modifier.weight(1f))
@@ -258,6 +277,13 @@ private fun MomentPanel(curve: Curve, states: PhoneStates, w: UsageWindow, selec
             else TextButton(onClick = { onSelect(t) }) { Text("Show") }
         }
     }
+}
+
+/** "9h 20m", "2d 3h", or "—" when there is not enough to say. */
+private fun long(hours: Double): String = when {
+    hours.isNaN() || hours <= 0 -> "—"
+    hours >= 48 -> "${(hours / 24).toInt()}d ${(hours % 24).toInt()}h"
+    else -> friendly((hours * 3_600_000).toLong())
 }
 
 @Composable

@@ -182,6 +182,7 @@ fun GlowGraph(
         }
     }
     val tagBg = MaterialTheme.colorScheme.surfaceContainerHighest
+    val ink = MaterialTheme.colorScheme.onSurface
     val tagText = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
     val measurer = rememberTextMeasurer()
     val haptic = LocalHapticFeedback.current
@@ -264,8 +265,8 @@ fun GlowGraph(
                 drawLine(c.copy(alpha = 0.35f), Offset(mx, top - 4.dp.toPx()), Offset(mx, bottom), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 6f)))
                 drawCircle(c, 4.dp.toPx(), Offset(mx, y(lv)))
                 drawCircle(Color.Black, 2.dp.toPx(), Offset(mx, y(lv)))
-                if (mx - lastLabelX > 56.dp.toPx()) {
-                    val l = measurer.measure((if (plugged) "⚡ " else "⏏ ") + "${lv.toInt()}%", label.copy(color = c, fontWeight = FontWeight.Bold))
+                if (mx - lastLabelX > 92.dp.toPx()) {
+                    val l = measurer.measure((if (plugged) "Plugged " else "Unplugged ") + "${lv.toInt()}%", label.copy(color = ink, fontWeight = FontWeight.Bold))
                     drawText(l, topLeft = Offset((mx - l.size.width / 2f).coerceIn(0f, plotW - l.size.width), 0f))
                     lastLabelX = mx
                 }
@@ -273,6 +274,7 @@ fun GlowGraph(
         }
 
         // Tags on the few spots where the battery fell fastest: how fast, and the app on screen then
+        val placed = ArrayList<androidx.compose.ui.geometry.Rect>()
         if (reveal.value > 0.98f && selIdx == null) peaks.forEach { i ->
             val p = Offset(x(i), y(curve.level[i]))
             val l = measurer.measure("−%.0f%%/h".format(java.util.Locale.ROOT, curve.rate[i]), tagText)
@@ -282,9 +284,12 @@ fun GlowGraph(
             val dot = 6.dp.toPx()
             val w = pad + dot + 4.dp.toPx() + l.size.width + (if (icon != null) 4.dp.toPx() + iconS else 0f) + pad
             val h = maxOf(l.size.height.toFloat(), iconS) + 6.dp.toPx()
-            val above = p.y - 14.dp.toPx() - h > top
-            val ty = if (above) p.y - 14.dp.toPx() - h else p.y + 14.dp.toPx()
             val tx = (p.x - w / 2).coerceIn(0f, plotW - w)
+            // Above the line if it fits, else below; skip the tag rather than cover another one
+            val spots = listOf(p.y - 14.dp.toPx() - h, p.y + 14.dp.toPx()).filter { it > top && it + h < bottom }
+            val ty = spots.firstOrNull { y0 -> placed.none { it.overlaps(androidx.compose.ui.geometry.Rect(tx, y0, tx + w, y0 + h).inflate(3.dp.toPx())) } } ?: return@forEach
+            val above = ty < p.y
+            placed += androidx.compose.ui.geometry.Rect(tx, ty, tx + w, ty + h)
             val c = colorAt(i)
             drawLine(c.copy(alpha = 0.6f), p, Offset(p.x, if (above) ty + h else ty), 1.dp.toPx())
             drawCircle(c, 3.5.dp.toPx(), p)

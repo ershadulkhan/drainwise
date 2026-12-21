@@ -15,7 +15,7 @@ fun signing(key: String, env: String): String? =
 val storePath = signing("storeFile", "DRAINWISE_STORE_FILE")
 val hasReleaseSigning = storePath != null && rootProject.file(storePath).exists()
 
-val appVersionName = System.getenv("DRAINWISE_VERSION_NAME") ?: "1.6.0"
+val appVersionName = System.getenv("DRAINWISE_VERSION_NAME") ?: "1.7.0"
 val appVersionCode = appVersionName.split('.', '-').map { it.toIntOrNull() ?: 0 }
     .let { it.getOrElse(0) { 0 } * 10000 + it.getOrElse(1) { 0 } * 100 + it.getOrElse(2) { 0 } }.coerceAtLeast(1)
 
