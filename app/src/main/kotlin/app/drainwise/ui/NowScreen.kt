@@ -159,9 +159,12 @@ fun NowScreen(modifier: Modifier, onOpenApps: () -> Unit = {}) {
                 Segmented(listOf("Since unplug", "24 hours", "3 days"), range) { range = it }
                 if (curve != null) {
                     MomentPanel(curve, states, w, selected, onSelect = { selected = it })
-                    GlowGraph(curve, states, marks, selected, onSelect = { selected = it })
+                    GlowGraph(curve, states, marks, selected, onSelect = { selected = it }, appAt = { w.appAt(it) })
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         DrainKey(); Key(Green, "Charging")
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.l), verticalAlignment = Alignment.CenterVertically) {
+                        Muted("Tags mark the fastest drains, with the app on screen.")
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(Space.l)) { Key(ScreenOnColor, "Screen on"); Key(ScreenOffColor, "Screen off") }
                 }

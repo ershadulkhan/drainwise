@@ -1,6 +1,9 @@
 package app.drainwise.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.core.graphics.drawable.toBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -101,6 +104,20 @@ class Curve(val t: LongArray, val level: FloatArray, val rate: DoubleArray, val 
     val size get() = t.size
     fun indexAt(time: Long) = ((time - t.first()).toDouble() / (t.last() - t.first()).coerceAtLeast(1) * (size - 1)).toInt().coerceIn(0, size - 1)
 
+    /** Up to [n] separate spots where the battery fell clearly faster than usual, fastest first. */
+    fun peaks(n: Int = 3): List<Int> {
+        val draining = (0 until size).filter { !charging[it] && rate[it] > 0 }
+        if (draining.isEmpty()) return emptyList()
+        val typical = draining.map { rate[it] }.sorted()[draining.size / 2]
+        val gap = size / 8
+        val out = ArrayList<Int>()
+        for (i in draining.sortedByDescending { rate[it] }) {
+            if (rate[i] < maxOf(3.0, typical * 1.5) || out.size == n) break
+            if (out.none { kotlin.math.abs(it - i) < gap }) out += i
+        }
+        return out
+    }
+
     /** The stretch where the battery fell fastest, if it fell at all. */
     fun fastest(): Int? = (0 until size).filter { !charging[it] && rate[it] > 0.5 }.maxByOrNull { rate[it] }
 }
@@ -119,7 +136,7 @@ fun buildCurve(points: List<LevelSample>, start: Long, end: Long, charging: List
     }
     val t = LongArray(n) { start + (end - start) * it / (n - 1) }
     val level = FloatArray(n) { levelAt(t[it]) }
-    val k = (1_200_000L * (n - 1) / (end - start)).toInt().coerceAtLeast(1) // about 20 minutes either side
+    val k = (1_200_000L * (n - 1) / (end - start)).toInt().coerceIn(1, n / 16) // about 20 minutes either side, at most 1/16 of the graph
     val rate = DoubleArray(n) {
         val a = (it - k).coerceAtLeast(0)
         val b = (it + k).coerceAtMost(n - 1)
@@ -155,7 +172,17 @@ fun GlowGraph(
     onSelect: (Long?) -> Unit,
     modifier: Modifier = Modifier,
     height: Dp = 230.dp,
+    appAt: (Long) -> String? = { null },
 ) {
+    val ctx = LocalContext.current
+    val peaks = remember(curve) { curve.peaks() }
+    val icons = remember(curve) {
+        peaks.mapNotNull { appAt(curve.t[it]) }.distinct().associateWith { pkg ->
+            runCatching { ctx.packageManager.getApplicationIcon(pkg).toBitmap(48, 48).asImageBitmap() }.getOrNull()
+        }
+    }
+    val tagBg = MaterialTheme.colorScheme.surfaceContainerHighest
+    val tagText = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
     val measurer = rememberTextMeasurer()
     val haptic = LocalHapticFeedback.current
     val label = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -202,6 +229,20 @@ fun GlowGraph(
             drawText(l, topLeft = Offset(plotW + 6.dp.toPx(), y(lvl.toFloat()) - l.size.height / 2f))
         }
 
+        // Faint lines on round clock hours, so any spot can be read against the time
+        run {
+            val span = curve.t.last() - curve.t.first()
+            val stepH = longArrayOf(1, 2, 3, 6, 12, 24).first { span / (it * 3_600_000L) <= 8 }
+            val step = stepH * 3_600_000L
+            val zone = java.util.TimeZone.getDefault()
+            val first = curve.t.first()
+            var h = (first + zone.getOffset(first)) / step * step - zone.getOffset(first) + step
+            while (h < curve.t.last()) {
+                drawLine(grid.copy(alpha = 0.6f), Offset(xt(h), top), Offset(xt(h), bottom), 1.dp.toPx())
+                h += step
+            }
+        }
+
         clipRect(right = plotW * reveal.value + 12.dp.toPx()) {
             // Soft fill under the line, then the glow, then the sharp line
             for (i in 1 until curve.size) {
@@ -231,6 +272,29 @@ fun GlowGraph(
             }
         }
 
+        // Tags on the few spots where the battery fell fastest: how fast, and the app on screen then
+        if (reveal.value > 0.98f && selIdx == null) peaks.forEach { i ->
+            val p = Offset(x(i), y(curve.level[i]))
+            val l = measurer.measure("−%.0f%%/h".format(java.util.Locale.ROOT, curve.rate[i]), tagText)
+            val icon = appAt(curve.t[i])?.let { icons[it] }
+            val iconS = 14.dp.toPx()
+            val pad = 6.dp.toPx()
+            val dot = 6.dp.toPx()
+            val w = pad + dot + 4.dp.toPx() + l.size.width + (if (icon != null) 4.dp.toPx() + iconS else 0f) + pad
+            val h = maxOf(l.size.height.toFloat(), iconS) + 6.dp.toPx()
+            val above = p.y - 14.dp.toPx() - h > top
+            val ty = if (above) p.y - 14.dp.toPx() - h else p.y + 14.dp.toPx()
+            val tx = (p.x - w / 2).coerceIn(0f, plotW - w)
+            val c = colorAt(i)
+            drawLine(c.copy(alpha = 0.6f), p, Offset(p.x, if (above) ty + h else ty), 1.dp.toPx())
+            drawCircle(c, 3.5.dp.toPx(), p)
+            drawRoundRect(tagBg, Offset(tx, ty), Size(w, h), CornerRadius(h / 2))
+            drawRoundRect(c.copy(alpha = 0.7f), Offset(tx, ty), Size(w, h), CornerRadius(h / 2), style = Stroke(1.dp.toPx()))
+            drawCircle(c, dot / 2, Offset(tx + pad + dot / 2, ty + h / 2))
+            drawText(l, topLeft = Offset(tx + pad + dot + 4.dp.toPx(), ty + (h - l.size.height) / 2))
+            if (icon != null) drawImage(icon, dstOffset = androidx.compose.ui.unit.IntOffset((tx + w - pad - iconS).toInt(), (ty + (h - iconS) / 2).toInt()), dstSize = androidx.compose.ui.unit.IntSize(iconS.toInt(), iconS.toInt()))
+        }
+
         // Now: a pulsing dot at the end of the line
         if (reveal.value > 0.98f) {
             val end = Offset(x(curve.size - 1), y(curve.level.last()))
@@ -248,7 +312,7 @@ fun GlowGraph(
             if (b - a > 0.5f) drawRect(c, Offset(a, sy), Size(b - a, stripH))
         }
         clipRect(right = plotW * reveal.value) {
-            strip(states.screenOff, ScreenOffColor); strip(states.screenOn, ScreenOnColor); strip(states.charging, Green)
+            strip(states.screenOff, ScreenOffColor); strip(states.screenOn, ScreenOnColor); strip(states.charging, StripCharging)
         }
 
         // Times along the bottom

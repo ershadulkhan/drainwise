@@ -62,7 +62,7 @@ fun runUsageLine(s: AppRunStat) = listOfNotNull(
 fun RunAppRow(s: AppRunStat, window: UsageWindow?, modifier: Modifier = Modifier, mode: Int = 0, onClick: (() -> Unit)? = null) {
     // mode: 0 everything, 1 only while on screen, 2 only while the screen was off
     val pct = when (mode) { 1 -> s.onScreenPct; 2 -> s.lockedPct; else -> s.totalPct }
-    val pctColor = when (mode) { 1 -> ScreenOnColor; 2 -> ScreenOffColor; else -> MaterialTheme.colorScheme.onSurface }
+    val pctColor = MaterialTheme.colorScheme.onSurface // numbers stay in the text color; the strip carries the meaning
     val g = LocalContext.current.graph
     val act = window?.apps?.get(s.pkg)
     Row(
