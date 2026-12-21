@@ -2,13 +2,29 @@ package app.drainwise.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.FiberManualRecord
+import androidx.compose.material.icons.rounded.IosShare
+import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -29,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.drainwise.BuildConfig
 import app.drainwise.MonitorService
 import app.drainwise.SetupChecklist
 import app.drainwise.data.Capability
@@ -84,46 +101,49 @@ fun DeviceScreen(modifier: Modifier) {
         export(uri) { Exporter.diagnosticsJson(profile, caps, g.probe.shellDiagnostics()) }
     }
 
-    LazyColumn(modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { ScreenTitle("Device", "Capabilities, calibration and controls") }
+    LazyColumn(modifier.padding(horizontal = Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {
+        item { ScreenTitle("Device", "What your phone shares, and settings") }
         item {
             Card {
-                Caption("Profile")
-                Text("${profile.manufacturer} ${profile.marketName ?: profile.model}", style = MaterialTheme.typography.titleLarge)
-                Text("${profile.skin} ${profile.skinVersion ?: ""} · Android ${profile.release} (API ${profile.sdkInt}) · model ${profile.model}", style = MaterialTheme.typography.bodyMedium)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.l)) {
+                    Box(Modifier.size(56.dp).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), CircleShape), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.PhoneAndroid, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(30.dp))
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text("${profile.manufacturer} ${profile.marketName ?: profile.model}", style = MaterialTheme.typography.titleLarge)
+                        Muted("${profile.skin} ${profile.skinVersion ?: ""} · Android ${profile.release} · ${profile.model}")
+                    }
+                }
                 if (profile.isReferenceDevice) {
-                    Pill("Reference profile: Vivo X200 FE", Green)
-                    Text("Spec sheet battery ${profile.specCapacityMah} mAh (a published spec, shown for comparison, not a reading).", style = MaterialTheme.typography.bodySmall)
+                    Pill("Tuned for this phone", Green, Icons.Rounded.Verified)
+                    Muted("Battery on the spec sheet: ${profile.specCapacityMah} mAh. Shown for comparison only, not measured.")
                 }
             }
         }
         item { SetupChecklist(showAllDone = true) }
-        item { Caption("What this phone exposes") }
-        items(caps, key = { it.name }) { c ->
+        item {
             Card {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(c.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                    ConfidenceBadge(c.confidence)
-                }
-                Text(c.value, style = MaterialTheme.typography.bodyMedium.merge(Tabular))
-                c.note?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Heading(Icons.Rounded.Sensors, "What this phone shares")
+                caps.forEach { c -> CapabilityRow(c) }
+                Muted("Tap a row for details.")
             }
         }
         item {
             Card {
-                Caption("Current calibration")
+                Heading(Icons.Rounded.Bolt, "Current reading", Amber)
                 val cal = g.settings.calibration
                 Text(
-                    cal?.let { "Units: ${if (it.toMicroAmps == 1.0) "µA (Android spec)" else "mA (OEM)"} · sign ${if (it.invert) "inverted by OEM" else "spec (negative = draining)"}" }
+                    cal?.let { "Units ${if (it.toMicroAmps == 1.0) "µA (Android standard)" else "mA (phone maker)"} · sign ${if (it.invert) "flipped by the phone maker" else "standard"}" }
                         ?: "Learning: unplug and keep the screen on for a few minutes.",
+                    style = MaterialTheme.typography.bodyMedium,
                 )
-                TextButton(onClick = { g.settings.calibration = null; calVersion++ }) { Text("Re-learn") }
+                TextButton(onClick = { g.settings.calibration = null; calVersion++ }) { Text("Learn again") }
             }
         }
         item {
             Card {
-                Caption("Ledger")
-                ToggleRow("Live monitor", "Silent notification; records every % change. Off = 15-min watchdog only.", monitor) {
+                Heading(Icons.Rounded.FiberManualRecord, "Recording", Red)
+                ToggleRow("Live monitor", "Quiet notification that records every 1% change. Off = a check every 15 minutes.", monitor) {
                     monitor = it; g.settings.monitorEnabled = it
                     if (it) MonitorService.start(ctx) else MonitorService.stop(ctx)
                 }
@@ -131,46 +151,70 @@ fun DeviceScreen(modifier: Modifier) {
         }
         item {
             Card {
-                Caption("Drain alerts")
-                ToggleRow("Spike notifications", "Checked every 15 minutes, with a cooldown per app", alerts) { alerts = it; g.settings.alertsEnabled = it }
-                LabeledSlider("Screen on above", "%.0f %%/h".format(Locale.ROOT, thrOn), thrOn, 5f..60f) { thrOn = it; g.settings.screenOnThreshold = it }
-                LabeledSlider("Screen off above", "%.1f %%/h".format(Locale.ROOT, thrOff), thrOff, 1f..15f) { thrOff = it; g.settings.screenOffThreshold = it }
-                LabeledSlider("Cooldown", "${cooldown.roundToInt()} min", cooldown, 15f..360f) { cooldown = it; g.settings.cooldownMinutes = it.roundToInt() }
+                Heading(Icons.Rounded.NotificationsActive, "Drain alerts", Amber)
+                ToggleRow("Warn me about fast drain", "Checked every 15 minutes, at most once per app per cooldown.", alerts) { alerts = it; g.settings.alertsEnabled = it }
+                LabeledSlider("Screen on, above", "%.0f%% an hour".format(Locale.ROOT, thrOn), thrOn, 5f..60f) { thrOn = it; g.settings.screenOnThreshold = it }
+                LabeledSlider("Screen off, above", "%.1f%% an hour".format(Locale.ROOT, thrOff), thrOff, 1f..15f) { thrOff = it; g.settings.screenOffThreshold = it }
+                LabeledSlider("Wait between alerts", "${cooldown.roundToInt()} min", cooldown, 15f..360f) { cooldown = it; g.settings.cooldownMinutes = it.roundToInt() }
             }
         }
         item {
             Card {
-                Caption("Export")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Heading(Icons.Rounded.IosShare, "Export")
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                     FilledTonalButton(onClick = { jsonLauncher.launch("drainwise-ledger.json") }) { Text("Ledger JSON") }
                     FilledTonalButton(onClick = { csvLauncher.launch("drainwise-sessions.csv") }) { Text("CSV") }
                 }
                 FilledTonalButton(onClick = { diagLauncher.launch("drainwise-diagnostics.json") }) { Text("Diagnostics JSON") }
-                Text("No serial numbers, IDs or account data are included.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Muted("No serial numbers, IDs or account data are included.")
                 status?.let { Text(it) }
             }
         }
         if (profile.manufacturer.equals("vivo", true)) {
             item {
                 Card {
-                    Caption("${profile.skin} tips")
-                    Text(
-                        "• Settings → Battery → Background power consumption → Drainwise → Allow\n" +
-                            "• Settings → Apps → Drainwise → Autostart: on\n" +
-                            "• In Recents, pull Drainwise down to lock it\n" +
-                            "• Shizuku stops after a reboot: restart it with Wireless debugging",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
+                    Heading(Icons.Rounded.Lightbulb, "${profile.skin} tips", ScreenOnColor)
+                    listOf(
+                        "Settings → Battery → Background power consumption → Drainwise → Allow",
+                        "Settings → Apps → Drainwise → Autostart: on",
+                        "In Recents, pull Drainwise down to lock it",
+                        "Shizuku stops after a restart: start it again with Wireless debugging",
+                    ).forEachIndexed { i, tip ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(Space.m), verticalAlignment = Alignment.Top) {
+                            Box(Modifier.size(24.dp).background(ScreenOnColor.copy(alpha = 0.2f), CircleShape), contentAlignment = Alignment.Center) {
+                                Text("${i + 1}", style = MaterialTheme.typography.labelMedium)
+                            }
+                            Text(tip, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        }
+                    }
                 }
             }
         }
         item {
             Text(
-                "Drainwise 1.0 · Made with ❤️ by Md Ershadul Haque Khan",
+                "Drainwise ${BuildConfig.VERSION_NAME} · Made with ❤️ by Md Ershadul Haque Khan",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(vertical = 16.dp),
+                modifier = Modifier.padding(vertical = Space.l),
             )
         }
+    }
+}
+
+@Composable
+private fun CapabilityRow(c: Capability) {
+    var open by remember { mutableStateOf(false) }
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { open = !open }.padding(vertical = Space.xs),
+        verticalArrangement = Arrangement.spacedBy(Space.xs),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+            Column(Modifier.weight(1f)) {
+                Text(c.name, style = MaterialTheme.typography.titleSmall)
+                Muted(c.value)
+            }
+            ConfidenceBadge(c.confidence)
+        }
+        if (open) c.note?.takeIf { it.isNotBlank() }?.let { Muted(it) } ?: run { if (open) Muted(c.confidence.label) }
     }
 }
 

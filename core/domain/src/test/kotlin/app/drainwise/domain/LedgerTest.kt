@@ -158,6 +158,12 @@ class RangeQueryTest {
         assertNull(RangeQuery.find(1, fullDrain.filter { it.level <= 75 }, RangeSpec(80, 70)))
     }
 
+    // Regression: unplugged at 82 %, still above 80 % -> the Ranges tab crashed with NoSuchElementException.
+    @Test fun sessionNotYetDownToFromLevelIsSkipped() {
+        val early = listOf(LevelSample(0, 82, false, 0), LevelSample(MIN, 81, false, MIN))
+        assertNull(RangeQuery.find(1, early, RangeSpec(80, 70)))
+    }
+
     @Test fun unfinishedRangeIsPartial() {
         val h = RangeQuery.find(1, fullDrain.filter { it.level >= 50 }, RangeSpec(80, 20))!!
         assertFalse(h.complete)

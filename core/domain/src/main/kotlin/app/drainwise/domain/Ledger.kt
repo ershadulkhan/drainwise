@@ -147,7 +147,7 @@ object RangeQuery {
     fun find(sessionId: Long, samples: List<LevelSample>, spec: RangeSpec): RangeHit? {
         val sorted = samples.sortedBy { it.atMillis }
         if (sorted.isEmpty() || sorted.first().level < spec.fromLevel) return null
-        val start = sorted.first { it.level <= spec.fromLevel }
+        val start = sorted.firstOrNull { it.level <= spec.fromLevel } ?: return null // not down to `from` yet
         val end = sorted.firstOrNull { it.atMillis >= start.atMillis && it.level <= spec.toLevel }
         val last = end ?: sorted.last()
         return RangeHit(sessionId, start.atMillis, last.atMillis, (last.screenOnMs - start.screenOnMs).coerceAtLeast(0), end != null)

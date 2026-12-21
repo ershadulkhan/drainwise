@@ -17,12 +17,14 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
@@ -33,7 +35,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,6 +46,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -54,10 +57,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.drainwise.data.ShizukuController
 import app.drainwise.ui.AppsScreen
 import app.drainwise.ui.Card
-import app.drainwise.ui.Caption
 import app.drainwise.ui.DeviceScreen
 import app.drainwise.ui.DrainwiseTheme
 import app.drainwise.ui.Green
+import app.drainwise.ui.Amber
+import app.drainwise.ui.Heading
+import app.drainwise.ui.SplitBar
 import app.drainwise.ui.NowScreen
 import app.drainwise.ui.RangesScreen
 import app.drainwise.ui.SessionsScreen
@@ -135,9 +140,16 @@ fun SetupChecklist(showAllDone: Boolean = false) {
         onPauseOrDispose {}
     }
     val allDone = usage && notifs && unrestricted && shizuku == ShizukuController.State.READY
-    if (allDone && !showAllDone) return
+    // Outside the Device tab, only nag about the steps the ledger needs; Shizuku is optional.
+    if (!showAllDone && usage && notifs && unrestricted) return
+    val done = listOf(usage, notifs, unrestricted, shizuku == ShizukuController.State.READY).count { it }
     Card {
-        Caption("Setup")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Heading(Icons.Rounded.Checklist, "Setup", if (allDone) Green else Amber)
+            Spacer(Modifier.weight(1f))
+            Text("$done of 4 done", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        SplitBar(listOf(done.toFloat() to (if (allDone) Green else Amber), (4 - done).toFloat() to Color.Transparent), height = 8.dp)
         Step("Usage access", "Exact screen-on time and per-app usage", usage) {
             ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
         }
@@ -174,6 +186,6 @@ private fun Step(title: String, detail: String, done: Boolean, onFix: () -> Unit
             Text(title, style = MaterialTheme.typography.titleSmall)
             Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (!done) TextButton(onClick = onFix) { Text("Fix") }
+        if (!done) FilledTonalButton(onClick = onFix) { Text("Set up") }
     }
 }

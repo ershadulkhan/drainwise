@@ -15,7 +15,7 @@ fun signing(key: String, env: String): String? =
 val storePath = signing("storeFile", "DRAINWISE_STORE_FILE")
 val hasReleaseSigning = storePath != null && rootProject.file(storePath).exists()
 
-val appVersionName = System.getenv("DRAINWISE_VERSION_NAME") ?: "1.0.1"
+val appVersionName = System.getenv("DRAINWISE_VERSION_NAME") ?: "1.1.0"
 val appVersionCode = appVersionName.split('.', '-').map { it.toIntOrNull() ?: 0 }
     .let { it.getOrElse(0) { 0 } * 10000 + it.getOrElse(1) { 0 } * 100 + it.getOrElse(2) { 0 } }.coerceAtLeast(1)
 
@@ -57,7 +57,7 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     packaging {
         resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "DebugProbesKt.bin", "kotlin-tooling-metadata.json")
     }

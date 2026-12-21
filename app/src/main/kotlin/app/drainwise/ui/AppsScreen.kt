@@ -7,19 +7,28 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AcUnit
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.StopCircle
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -37,6 +46,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -109,32 +119,28 @@ fun AppsScreen(modifier: Modifier) {
     }
 
     Box(modifier) {
-        LazyColumn(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item { ScreenTitle("Apps", "Drain attribution, efficiency score and power controls") }
+        LazyColumn(Modifier.padding(horizontal = Space.l), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item { ScreenTitle("Apps", "Which apps use the most battery") }
+            item { Segmented(listOf("This battery run", "Since full charge"), scopeIdx) { scopeIdx = it } }
             item {
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    listOf("This discharge", "Since full charge").forEachIndexed { i, label ->
-                        SegmentedButton(scopeIdx == i, { scopeIdx = i }, SegmentedButtonDefaults.itemShape(i, 2)) { Text(label) }
-                    }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                    Icon(Icons.Rounded.Info, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                    Muted(
+                        if (scopeIdx == 0) "Shared out by screen time. Background use is not seen here."
+                        else "Android's own per-app battery use, screen and background (needs Shizuku).",
+                    )
                 }
             }
-            item {
-                Text(
-                    if (scopeIdx == 0) "Foreground time share of this session's drain (UsageStats). Background drain is not visible without Shizuku."
-                    else "The OS power model's own per-app mAh, foreground and background, via Shizuku/ADB.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
             if (controls.isNotEmpty()) {
-                item { Caption("Managed by Drainwise") }
+                item { Heading(Icons.Rounded.Shield, "Paused by Drainwise", Amber) }
                 items(controls, key = { "c${it.id}" }) { c ->
                     val action = PowerAction.valueOf(c.kind)
                     Card {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            AppIcon(c.pkg, 32.dp)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+                            AppIcon(c.pkg, 36.dp)
                             Column(Modifier.weight(1f)) {
                                 Text(g.catalog.meta(c.pkg).label, style = MaterialTheme.typography.titleSmall)
-                                Text("${action.label} since ${dateTime(c.atMillis)}", style = MaterialTheme.typography.bodySmall)
+                                Muted("${action.label} · ${dateTime(c.atMillis)}")
                             }
                             FilledTonalButton(onClick = {
                                 scope.launch {
@@ -151,11 +157,29 @@ fun AppsScreen(modifier: Modifier) {
             }
             val list = rows
             when {
-                list == null && scopeIdx == 1 -> item { Card { Caption("Needs Shizuku"); Text("Start Shizuku and grant Drainwise permission (Device tab) to read batterystats.") } }
-                list == null -> item { Text("Loading…") }
-                list.isEmpty() -> item { Card { Text(if (g.usage.hasUsageAccess() || scopeIdx == 1) "No app activity in this window yet." else "Grant Usage access to see per-app drain.") } }
-                else -> items(list.take(60), key = { it.pkg }) { d -> AppRow(d) { selected = d } }
+                list == null && scopeIdx == 1 -> item {
+                    Card {
+                        Heading(Icons.Rounded.Lock, "Needs Shizuku", MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Start Shizuku and allow Drainwise (Device tab) to see this.", style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+                list == null -> item { Muted("Loading…") }
+                list.isEmpty() -> item {
+                    Card {
+                        Heading(Icons.Rounded.Apps, "Nothing yet")
+                        Text(
+                            if (g.usage.hasUsageAccess() || scopeIdx == 1) "No app use in this window yet. Unplug and use the phone for a while."
+                            else "Allow Usage access (Device tab) to see which apps drain the battery.",
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                    }
+                }
+                else -> {
+                    val top = list.maxOf { it.attributedPct }.takeIf { it > 0 } ?: 1.0
+                    items(list.take(60), key = { it.pkg }) { d -> AppRow(d, top) { selected = d } }
+                }
             }
+            item { Spacer(Modifier.height(Space.s)) }
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
     }
@@ -172,17 +196,27 @@ fun AppsScreen(modifier: Modifier) {
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { RiskBadge(meta.risk); TierBadge(d.tier); ConfidenceBadge(d.confidence) }
-                Text(
-                    "Score ${d.score}/100 · %.1f %% of battery · foreground %s".format(Locale.ROOT, d.attributedPct, formatHms(d.foregroundMs)) +
-                        (d.mah?.let { " · %.0f mAh".format(Locale.ROOT, it) } ?: "") +
-                        (d.bgMah?.let { " (bg %.0f)".format(Locale.ROOT, it) } ?: ""),
-                    style = MaterialTheme.typography.bodyMedium.merge(Tabular),
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.l)) {
+                    ScoreRing(d.score, tierColor(d.tier), 64.dp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                        Text("%.1f%% of battery".format(Locale.ROOT, d.attributedPct), style = MaterialTheme.typography.titleMedium.merge(Tabular))
+                        Muted("on screen ${friendly(d.foregroundMs)}" + (d.mah?.let { " · %.0f mAh".format(Locale.ROOT, it) } ?: "") +
+                            (d.bgMah?.let { " (background %.0f)".format(Locale.ROOT, it) } ?: ""))
+                        Muted("Efficiency score ${d.score}/100 · higher is better")
+                    }
+                }
                 if (meta.risk.blocked) {
                     Text("Critical system app: Drainwise will not freeze, restrict or stop it.", color = Red)
                 } else {
                     PowerAction.entries.forEach { a ->
-                        OutlinedButton(onClick = { confirm = Pending(a, d); selected = null }, modifier = Modifier.fillMaxWidth()) { Text(a.label) }
+                        OutlinedButton(onClick = { confirm = Pending(a, d); selected = null }, modifier = Modifier.fillMaxWidth()) {
+                            Icon(
+                                when (a) { PowerAction.FREEZE -> Icons.Rounded.AcUnit; PowerAction.RESTRICT_BACKGROUND -> Icons.Rounded.Bedtime; PowerAction.FORCE_STOP -> Icons.Rounded.StopCircle },
+                                null, Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.size(Space.s))
+                            Text(a.label)
+                        }
                     }
                     if (shizuku != app.drainwise.data.ShizukuController.State.READY) {
                         Text("Without Shizuku you get the exact adb command to run from your computer.", style = MaterialTheme.typography.bodySmall)
@@ -244,24 +278,25 @@ fun AppsScreen(modifier: Modifier) {
 }
 
 @Composable
-private fun AppRow(d: AppDrain, onClick: () -> Unit) {
+private fun AppRow(d: AppDrain, top: Double, onClick: () -> Unit) {
     val g = LocalContext.current.graph
     val meta = remember(d.pkg) { g.catalog.meta(d.pkg) }
+    val color = tierColor(d.tier)
     Card(Modifier.clickable(onClick = onClick)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
             AppIcon(d.pkg)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(meta.label, style = MaterialTheme.typography.titleSmall)
-                Text(
-                    "%.1f %% · fg %s".format(Locale.ROOT, d.attributedPct, formatHms(d.foregroundMs)) + (d.mah?.let { " · %.0f mAh".format(Locale.ROOT, it) } ?: ""),
-                    style = MaterialTheme.typography.bodySmall.merge(Tabular), color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { TierBadge(d.tier); if (meta.risk != RiskTier.SAFE_USER) RiskBadge(meta.risk) }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(meta.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, modifier = Modifier.weight(1f))
+                    Text("%.1f%%".format(Locale.ROOT, d.attributedPct), style = MaterialTheme.typography.titleSmall.merge(Tabular), color = color)
+                }
+                SplitBar(listOf((d.attributedPct / top).toFloat() to color, (1 - d.attributedPct / top).toFloat() to Color.Transparent), height = 8.dp)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Muted("on screen ${friendly(d.foregroundMs)}" + (d.mah?.let { " · %.0f mAh".format(Locale.ROOT, it) } ?: ""))
+                    if (meta.risk != RiskTier.SAFE_USER) RiskBadge(meta.risk)
+                }
             }
-            Text(
-                d.score.toString(), style = MaterialTheme.typography.headlineSmall.merge(Tabular), fontWeight = FontWeight.Bold,
-                color = when (d.tier) { app.drainwise.domain.DrainTier.LOW -> Green; app.drainwise.domain.DrainTier.MEDIUM -> Amber; else -> Red },
-            )
+            ScoreRing(d.score, color)
         }
     }
 }

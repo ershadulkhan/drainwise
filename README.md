@@ -158,7 +158,7 @@ accounts or location. When reporting an OEM quirk, attach that file. See
 
 ## Screenshots
 
-Vivo X200 FE, OriginOS 7, Android 17.
+Version 1.0 on a Vivo X200 FE (OriginOS 7, Android 17). The 1.1 redesign looks different; new screenshots will follow.
 
 | Now | Sessions | Ranges | Device |
 |---|---|---|---|

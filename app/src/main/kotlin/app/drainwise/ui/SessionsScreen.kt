@@ -1,17 +1,26 @@
 package app.drainwise.ui
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
-import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -47,17 +56,39 @@ fun SessionsScreen(modifier: Modifier) {
     val shown = sessions.filter {
         when (filter) { 1 -> it.type == SessionType.DISCHARGE; 2 -> it.type == SessionType.CHARGE; else -> true }
     }
-    LazyColumn(modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { ScreenTitle("Sessions", "Unplug to plug-in, never merged") }
+    // Finished discharges, oldest first, so the chart reads left to right.
+    val recent = sessions.filter { it.type == SessionType.DISCHARGE && !it.isOpen && it.screenOnMs != null }.take(10).reversed()
+
+    LazyColumn(modifier.padding(horizontal = Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {
+        item { ScreenTitle("Sessions", "Every unplug and plug-in, kept apart") }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("All", "Discharge", "Charge").forEachIndexed { i, label ->
-                    FilterChip(filter == i, { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); filter = i }, { Text(label) })
+            Segmented(listOf("All", "On battery", "Charging"), filter) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); filter = it
+            }
+        }
+        if (recent.size >= 2 && filter != 2) {
+            item {
+                Card {
+                    Heading(Icons.Rounded.BarChart, "Screen on per battery run", Blue)
+                    MiniBars(recent.map { (it.screenOnMs ?: 0L) / 3_600_000f }, Blue)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Muted("older")
+                        Muted("best ${friendly(recent.maxOf { it.screenOnMs ?: 0L })}")
+                        Muted("latest")
+                    }
                 }
             }
         }
-        if (shown.isEmpty()) item { Card { Text("No sessions yet. Plug in or unplug to start the ledger.") } }
+        if (shown.isEmpty()) {
+            item {
+                Card {
+                    Heading(Icons.Rounded.BatteryStd, "Nothing yet")
+                    Text("Plug in or unplug to start the first session.", style = MaterialTheme.typography.bodyLarge)
+                }
+            }
+        }
         items(shown, key = { it.id }) { SessionCard(it) }
+        item { Spacer(Modifier.height(Space.s)) }
     }
 }
 
@@ -71,34 +102,52 @@ private fun SessionCard(s: Session) {
     }
     val st = stats ?: return
     val charge = s.type == SessionType.CHARGE
+    val accent = if (charge) Green else Blue
     Card(Modifier.animateContentSize().clickable { expanded = !expanded }) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(if (charge) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd, null, tint = if (charge) Green else MaterialTheme.colorScheme.primary)
-            Text(if (charge) "Charge" else "Discharge", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+            Box(Modifier.size(40.dp).background(accent.copy(alpha = 0.16f), CircleShape), contentAlignment = Alignment.Center) {
+                Icon(if (charge) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd, null, tint = accent)
+            }
+            Column(Modifier.weight(1f)) {
+                Text(if (charge) "Charging" else "On battery", style = MaterialTheme.typography.titleMedium)
+                Muted("${dateTime(s.startMillis)} · ${friendly(st.elapsedMs)}")
+            }
             if (s.isOpen) Pill("Live", Green)
+            Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Text(
-            "${dateTime(s.startMillis)} → ${s.endMillis?.let { dateTime(it) } ?: "now"}",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
-            Text(formatHms(st.screenOnMs), style = MaterialTheme.typography.headlineMedium.merge(Tabular), fontWeight = FontWeight.Bold)
-            Text("${s.startLevel}% → ${st.endLevel}%  ${signed(st.deltaPct)}", style = MaterialTheme.typography.titleMedium.merge(Tabular))
+        // Battery level: where it started and ended, drawn on a 0–100 bar
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("${s.startLevel}% → ${st.endLevel}%", style = MaterialTheme.typography.titleSmall.merge(Tabular))
+                Text(signed(st.deltaPct), style = MaterialTheme.typography.titleSmall.merge(Tabular), color = accent)
+            }
+            RangeStrip(s.startLevel, st.endLevel, color = accent)
         }
-        Text(
-            "SOT · off ${formatHms(st.screenOffMs)} · total ${formatHms(st.elapsedMs)}" +
-                (st.mah?.let { " · %.0f mAh".format(Locale.ROOT, it) } ?: ""),
-            style = MaterialTheme.typography.bodySmall.merge(Tabular), color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+            Column(Modifier.weight(1f)) {
+                Caption("Screen on")
+                Text(formatHms(st.screenOnMs), style = MaterialTheme.typography.headlineMedium.merge(Tabular), fontWeight = FontWeight.Bold)
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Muted("screen off ${friendly(st.screenOffMs)}")
+                st.mah?.let { Muted("%.0f mAh".format(Locale.ROOT, it)) }
+            }
+        }
+        SplitBar(listOf(st.screenOnMs.toFloat() to ScreenOnColor, st.screenOffMs.toFloat() to ScreenOffColor), height = 8.dp)
         if (expanded) {
-            ConfidenceBadge(st.mahConfidence)
             val samples by produceState(emptyList<app.drainwise.domain.LevelSample>(), s.id) {
                 value = g.ledger.samplesFor(s.id).map { it.toDomainSample() }
             }
-            LevelGraph(samples, height = 150.dp)
-            st.drainPerScreenOnHour?.let {
-                Text("%.1f %% per screen-on hour".format(Locale.ROOT, it), style = MaterialTheme.typography.bodyMedium)
+            LevelGraph(samples, height = 150.dp, color = accent)
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
+                Muted("mAh")
+                ConfidenceBadge(st.mahConfidence)
             }
+            st.drainPerScreenOnHour?.let {
+                Text("%.1f%% per hour of screen".format(Locale.ROOT, it), style = MaterialTheme.typography.bodyMedium)
+                DrainMeter(it)
+            }
+            Muted("Ended ${s.endMillis?.let { dateTime(it) } ?: "— still running"}")
         }
     }
 }
