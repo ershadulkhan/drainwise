@@ -1,6 +1,10 @@
 package app.drainwise.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawBehind
 import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -192,13 +196,25 @@ fun GlowGraph(
     val gutter = 34.dp
     val reveal = remember(curve.t.first()) { Animatable(0f) }
     LaunchedEffect(reveal) { reveal.animateTo(1f, tween(1200, easing = FastOutSlowInEasing)) }
-    val pulse by rememberInfiniteTransition(label = "pulse").animateFloat(0f, 1f, infiniteRepeatable(tween(1800), RepeatMode.Restart), label = "p")
+    // Read only in the small overlay's draw, so each frame repaints one dot and not the whole graph.
+    val pulse = rememberInfiniteTransition(label = "pulse").animateFloat(0f, 1f, infiniteRepeatable(tween(1800), RepeatMode.Restart), label = "p")
     val selIdx = selected?.let { curve.indexAt(it) }
     LaunchedEffect(selIdx?.let { curve.level[it].toInt() }) { if (selIdx != null) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
 
     fun timeAt(x: Float, width: Float) = curve.t.first() + ((x / width).coerceIn(0f, 1f) * (curve.t.last() - curve.t.first())).toLong()
+    val lastColor = when {
+        curve.charging.last() -> Green
+        curve.level.last() <= 20f -> Red
+        else -> drainColor(curve.rate.last())
+    }
+    val summary = buildString {
+        append("Battery graph, ${curve.level.first().toInt()}% at ${time(curve.t.first())} to ${curve.level.last().toInt()}% at ${time(curve.t.last())}.")
+        marks.forEach { (t, plugged) -> append(if (plugged) " Plugged in at ${time(t)}." else " Unplugged at ${time(t)}.") }
+        curve.fastest()?.let { append(" Fastest drain at ${time(curve.t[it])}, %.0f%% per hour.".format(java.util.Locale.ROOT, curve.rate[it])) }
+    }
+    Box(modifier.fillMaxWidth().height(height).semantics { contentDescription = summary }) {
     Canvas(
-        modifier.fillMaxWidth().height(height)
+        Modifier.matchParentSize().graphicsLayer()
             .pointerInput(curve) { detectTapGestures { o -> onSelect(timeAt(o.x, size.width - gutter.toPx())) } }
             .pointerInput(curve) {
                 detectHorizontalDragGestures(onDragStart = { o -> onSelect(timeAt(o.x, size.width - gutter.toPx())) }) { change, _ ->
@@ -300,14 +316,6 @@ fun GlowGraph(
             if (icon != null) drawImage(icon, dstOffset = androidx.compose.ui.unit.IntOffset((tx + w - pad - iconS).toInt(), (ty + (h - iconS) / 2).toInt()), dstSize = androidx.compose.ui.unit.IntSize(iconS.toInt(), iconS.toInt()))
         }
 
-        // Now: a pulsing dot at the end of the line
-        if (reveal.value > 0.98f) {
-            val end = Offset(x(curve.size - 1), y(curve.level.last()))
-            val c = colorAt(curve.size - 1)
-            drawCircle(c.copy(alpha = 0.35f * (1 - pulse)), 5.dp.toPx() + 12.dp.toPx() * pulse, end)
-            drawCircle(c, 5.dp.toPx(), end)
-        }
-
         // Screen on / off / charging strip
         val sy = size.height - stripH - 18.dp.toPx()
         drawRoundRect(track, Offset(0f, sy), Size(plotW, stripH), CornerRadius(stripH / 2))
@@ -336,6 +344,18 @@ fun GlowGraph(
             drawCircle(Color.White, 6.dp.toPx(), sp)
             drawCircle(c, 4.dp.toPx(), sp)
         }
+    }
+    // Now: a pulsing dot at the end of the line, on its own layer (same geometry as above)
+    Box(Modifier.matchParentSize().drawBehind {
+        if (reveal.value < 0.98f) return@drawBehind
+        val p = pulse.value
+        val plotW = size.width - gutter.toPx()
+        val top = 22.dp.toPx()
+        val bottom = size.height - 10.dp.toPx() - 26.dp.toPx()
+        val end = Offset(plotW, top + (bottom - top) * (100f - curve.level.last().coerceIn(0f, 100f)) / 100f)
+        drawCircle(lastColor.copy(alpha = 0.35f * (1 - p)), 5.dp.toPx() + 12.dp.toPx() * p, end)
+        drawCircle(lastColor, 5.dp.toPx(), end)
+    })
     }
 }
 

@@ -69,7 +69,8 @@ fun NowScreen(modifier: Modifier, onOpenApps: () -> Unit = {}) {
     val open = sessions.firstOrNull { it.isOpen }
     val run = sessions.firstOrNull { it.type == SessionType.DISCHARGE } // the last battery run, finished or not
     val start = run?.startMillis ?: open?.startMillis
-    val now by tickingNow()
+    // Every 30 s is enough for "21m since unplug" and spares rebuilding the graph and app scores every second.
+    val now by tickingNow(30_000)
     // Since unplug, or a fixed look-back so charging stretches show the line climbing too.
     val from = remember(range, start) { if (range == 0) start else System.currentTimeMillis() - (if (range == 1) 24 else 72) * 3_600_000L }
     val snap by produceState<BatterySnapshot?>(null) {

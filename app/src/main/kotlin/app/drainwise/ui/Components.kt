@@ -60,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -173,19 +174,21 @@ fun Card(modifier: Modifier = Modifier, glow: Boolean = false, content: @Composa
     else Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.10f), Color.White.copy(alpha = 0.03f)))
     Column(
         modifier.fillMaxWidth()
-            .then(if (glow) Modifier.drawBehind { halo(26.dp.toPx()) } else Modifier)
+            .then(if (glow) Modifier.drawWithCache { val draw = halo(26.dp.toPx()); onDrawBehind { draw() } } else Modifier)
             .clip(shape).background(MaterialTheme.colorScheme.surfaceContainer).border(1.dp, edge, shape)
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(Space.m), content = content,
     )
 }
 
-private val haloPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.halo(radius: Float) {
-    haloPaint.shader = android.graphics.LinearGradient(0f, 0f, size.width, size.height, GlowSweep.map { it.copy(alpha = 0.28f).toArgb() }.toIntArray(), null, android.graphics.Shader.TileMode.CLAMP)
-    haloPaint.maskFilter = android.graphics.BlurMaskFilter(22.dp.toPx(), android.graphics.BlurMaskFilter.Blur.NORMAL)
-    drawIntoCanvas { it.nativeCanvas.drawRoundRect(6.dp.toPx(), 10.dp.toPx(), size.width - 6.dp.toPx(), size.height, radius, radius, haloPaint) }
+/** The halo's gradient and blur, built once per card size. */
+private fun androidx.compose.ui.draw.CacheDrawScope.halo(radius: Float): androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit {
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        shader = android.graphics.LinearGradient(0f, 0f, size.width, size.height, GlowSweep.map { it.copy(alpha = 0.28f).toArgb() }.toIntArray(), null, android.graphics.Shader.TileMode.CLAMP)
+        maskFilter = android.graphics.BlurMaskFilter(22.dp.toPx(), android.graphics.BlurMaskFilter.Blur.NORMAL)
+    }
+    val l = 6.dp.toPx(); val t = 10.dp.toPx(); val r = size.width - 6.dp.toPx(); val b = size.height
+    return { drawIntoCanvas { it.nativeCanvas.drawRoundRect(l, t, r, b, radius, radius, paint) } }
 }
 
 @Composable
