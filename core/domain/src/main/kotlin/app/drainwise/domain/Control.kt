@@ -99,6 +99,9 @@ data class CurrentCalibration(val toMicroAmps: Double = 1.0, val invert: Boolean
     /** Signed mA, negative while draining. */
     fun milliAmps(raw: Long): Double = raw * toMicroAmps / 1000.0 * (if (invert) -1 else 1)
 
+    /** Signed watts (negative while draining), as Wattz and Charge-X show it: current × voltage. */
+    fun watts(raw: Long, milliVolts: Int): Double = milliAmps(raw) * milliVolts / 1_000_000.0
+
     companion object {
         /**
          * Infer from readings taken while unplugged with the screen on (always above ~100 mA, so a median

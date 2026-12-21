@@ -232,7 +232,8 @@ fun NowScreen(modifier: Modifier, onOpenApps: () -> Unit = {}) {
             Column(Modifier.padding(horizontal = 18.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
                     MiniFact(if (charging) "Added" else "Used", openStats?.mah?.let { "%.0f mAh".format(Locale.ROOT, it) } ?: "—", Modifier.weight(1f))
-                    MiniFact("Current", ma?.let { "%.0f mA".format(Locale.ROOT, it) } ?: "—", Modifier.weight(1f))
+                    val w = snap?.let { sn -> sn.currentRaw?.let { r -> sn.voltageMv?.let { v -> cal?.watts(r, v) } } }
+                    MiniFact("Power", w?.let { "%.1f W".format(Locale.ROOT, kotlin.math.abs(it)) } ?: ma?.let { "%.0f mA".format(Locale.ROOT, kotlin.math.abs(it)) } ?: "—", Modifier.weight(1f))
                     MiniFact("Temperature", snap?.tempDeciC?.let { "%.1f°C".format(Locale.ROOT, it / 10.0) } ?: "—", Modifier.weight(1f))
                 }
             }

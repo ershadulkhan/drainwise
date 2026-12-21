@@ -111,7 +111,9 @@ class MonitorService : Service() {
         val now = System.currentTimeMillis()
         val sot = g.usage.screenOnMs(open.startMillis, now)
         val kind = if (open.kind == SessionType.CHARGE.name) "Charging" else "On battery"
-        val text = "$kind · ${snap.level}% · screen on ${formatHms(sot)}"
+        val w = g.settings.calibration?.let { c -> snap.currentRaw?.let { r -> snap.voltageMv?.let { v -> c.watts(r, v) } } }
+        val power = w?.let { " · %.1f W".format(java.util.Locale.ROOT, kotlin.math.abs(it)) } ?: ""
+        val text = "$kind · ${snap.level}%$power · screen on ${formatHms(sot)}"
         getSystemService(NotificationManager::class.java).notify(Notifications.MONITOR_ID, Notifications.monitor(this, text))
     }
 

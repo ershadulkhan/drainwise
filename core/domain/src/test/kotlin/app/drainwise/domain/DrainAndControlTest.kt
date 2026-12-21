@@ -195,3 +195,11 @@ class ControlTest {
         assertNull(CurrentCalibration.normalizeChargeCounter(Long.MIN_VALUE, 50))
     }
 }
+
+class WattsTest {
+    @Test fun wattsFromMicroAmpsAndMillivolts() {
+        // 2 A charging at 4.2 V is 8.4 W; draining reads negative.
+        assertEquals(8.4, CurrentCalibration().watts(2_000_000, 4200), 1e-9)
+        assertEquals(-2.0, CurrentCalibration(toMicroAmps = 1000.0).watts(-500, 4000), 1e-9)
+    }
+}
