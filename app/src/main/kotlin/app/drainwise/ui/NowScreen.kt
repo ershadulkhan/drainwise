@@ -329,7 +329,7 @@ class TimeTile(val color: Color, val label: String, val ms: Long, val note: Stri
 
 /** Highlighted times side by side, all in one text size: the longest decides, so "12h 55m" still fits a third of the card. */
 @Composable
-private fun TimeTiles(tiles: List<TimeTile>) = CapFontScale(1.1f) {
+fun TimeTiles(tiles: List<TimeTile>) = CapFontScale(1.1f) {
     val size = if (tiles.any { friendly(it.ms).length > 6 }) 22.sp else 26.sp
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
         tiles.forEach { t ->

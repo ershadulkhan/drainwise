@@ -111,7 +111,7 @@ private fun SessionCard(s: Session) {
             }
             Column(Modifier.weight(1f)) {
                 Text(if (charge) "Charging" else "On battery", style = MaterialTheme.typography.titleMedium)
-                Muted("${dateTime(s.startMillis)} · ${friendly(st.elapsedMs)}")
+                Muted(dateTime(s.startMillis))
             }
             if (s.isOpen) Pill("Live", Green)
             Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -132,11 +132,20 @@ private fun SessionCard(s: Session) {
         var picked by remember(s.id) { mutableStateOf<Long?>(null) }
         val curve = remember(samples, states) { buildCurve(samples, s.startMillis, end, states.charging) }
         if (curve != null) GlowGraph(curve, states, emptyList(), picked, { picked = it }, height = 170.dp)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-            StateStat(ScreenOnColor, "Screen on", friendly(st.screenOnMs), Modifier.weight(1f))
-            StateStat(if (charge) Green else ScreenOffColor, if (charge) "Charging time" else "Screen off", friendly(if (charge) st.elapsedMs else st.screenOffMs), Modifier.weight(1f))
-            StateStat(accent, if (charge) "Added" else "Used", st.mah?.let { "%.0f mAh".format(Locale.ROOT, it) } ?: "—", Modifier.weight(1f))
+        // Android drops screen events after about a week; without them the % can't be split, so it is left out
+        val split = !charge && samples.isNotEmpty() && kotlin.math.abs(states.screenOnMs - st.screenOnMs) < 120_000
+        fun used(spans: List<app.drainwise.domain.Span>): String {
+            if (!split) return ""
+            fun levelAt(t: Long) = samples.lastOrNull { it.atMillis <= t }?.level ?: s.startLevel
+            return "used ${spans.sumOf { (levelAt(it.start) - levelAt(it.end)).coerceAtLeast(0) }}%"
         }
+        TimeTiles(
+            listOf(
+                TimeTile(ScreenOnColor, "Screen on", st.screenOnMs, used(states.screenOn)),
+                TimeTile(ScreenOffColor, "Screen off", st.screenOffMs, used(states.screenOff)),
+                TimeTile(if (charge) Green else MaterialTheme.colorScheme.primary, "Total", st.elapsedMs, st.mah?.let { "%.0f mAh".format(Locale.ROOT, it) } ?: ""),
+            ),
+        )
         if (!expanded && !charge) Muted("Tap to see which apps used this run")
         if (expanded && !charge) {
             val w = win
