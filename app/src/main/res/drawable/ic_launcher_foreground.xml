@@ -1,0 +1,11 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- battery body -->
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="4"
+        android:pathData="M40,34 h28 a5,5 0 0 1 5,5 v36 a5,5 0 0 1 -5,5 h-28 a5,5 0 0 1 -5,-5 v-36 a5,5 0 0 1 5,-5 z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M47,27 h14 v5 h-14 z" />
+    <!-- falling level line: the ledger -->
+    <path android:fillColor="#00000000" android:strokeColor="#FF34C759" android:strokeWidth="4.5" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M42,46 L50,52 L56,49 L66,66" />
+    <path android:fillColor="#FF34C759" android:pathData="M42,70 h24 v4 h-24 z" />
+</vector>

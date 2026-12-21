@@ -1,0 +1,29 @@
+# Gradle / Android Studio
+.gradle/
+build/
+/local.properties
+/.idea/
+*.iml
+.DS_Store
+captures/
+.externalNativeBuild/
+.cxx/
+.kotlin/
+
+# Signing: never commit keys or passwords
+keystore.properties
+*.jks
+*.keystore
+
+# Release artefacts go to GitHub Releases, not git
+release/
+*.apk
+*.aab
+
+# Raw device output (serials, logs, databases) stays on your machine
+verification-output/
+*.db
+*.db-wal
+*.db-shm
+logcat*.txt
+batterystats*.txt
