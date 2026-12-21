@@ -153,3 +153,15 @@ object RangeQuery {
         return RangeHit(sessionId, start.atMillis, last.atMillis, (last.screenOnMs - start.screenOnMs).coerceAtLeast(0), end != null)
     }
 }
+
+/**
+ * Hours until empty (draining) or full (charging) at this run's average pace; null until the run
+ * has 20 minutes and a 2% change behind it, or when charging is held (vivo's 80% cap).
+ */
+fun hoursToGo(startLevel: Int, startMillis: Long, level: Int, nowMillis: Long, charging: Boolean): Double? {
+    val hours = (nowMillis - startMillis) / 3_600_000.0
+    val moved = if (charging) level - startLevel else startLevel - level
+    if (hours < 1.0 / 3 || moved < 2) return null
+    val perHour = moved / hours
+    return (if (charging) 100 - level else level) / perHour
+}

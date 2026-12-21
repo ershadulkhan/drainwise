@@ -203,3 +203,13 @@ class WattsTest {
         assertEquals(-2.0, CurrentCalibration(toMicroAmps = 1000.0).watts(-500, 4000), 1e-9)
     }
 }
+
+class HoursToGoTest {
+    @Test fun paceOfTheRun() {
+        // 10% in 2 h leaves 60% for 12 h; charging 20% in 1 h needs 2 h for the last 40%.
+        assertEquals(12.0, hoursToGo(70, 0, 60, 7_200_000, charging = false)!!, 1e-9)
+        assertEquals(2.0, hoursToGo(40, 0, 60, 3_600_000, charging = true)!!, 1e-9)
+        assertNull(hoursToGo(70, 0, 69, 7_200_000, charging = false))
+        assertNull(hoursToGo(70, 0, 60, 600_000, charging = false))
+    }
+}

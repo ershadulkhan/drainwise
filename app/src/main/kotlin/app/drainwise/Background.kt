@@ -52,6 +52,7 @@ class MonitorService : Service() {
                             lastLevel = s.level
                             lastPlugged = s.plugged
                             updateNotification()
+                            BatteryWidget.update(this@MonitorService)
                         }
                     }
                 }

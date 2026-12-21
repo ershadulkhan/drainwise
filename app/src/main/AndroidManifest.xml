@@ -49,6 +49,14 @@
             </intent-filter>
         </receiver>
 
+        <!-- Home-screen widget: battery %, time left, live watts. The monitor refreshes it on each % or plug change. -->
+        <receiver android:name=".BatteryWidget" android:exported="false" android:label="Drainwise battery">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/battery_widget_info" />
+        </receiver>
+
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
