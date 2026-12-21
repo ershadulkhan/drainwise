@@ -68,6 +68,8 @@ import app.drainwise.data.ControlResult
 import app.drainwise.domain.AppDrain
 import app.drainwise.domain.PowerAction
 import app.drainwise.domain.RiskTier
+import app.drainwise.domain.AppRunStat
+import app.drainwise.domain.RunApps
 import app.drainwise.domain.SessionType
 import app.drainwise.domain.formatHms
 import app.drainwise.graph
@@ -89,12 +91,15 @@ fun AppsScreen(modifier: Modifier) {
     val sessions by remember { g.ledger.sessionsFlow() }.collectAsStateWithLifecycle(emptyList())
     val controls by remember { g.control.activeControls }.collectAsStateWithLifecycle(emptyList())
 
+    var runStats by remember { mutableStateOf<List<AppRunStat>?>(null) }
     val data by produceState<Pair<List<AppDrain>?, UsageWindow?>>(null to null, scopeIdx, sessions.firstOrNull()?.id, shizuku, refresh) {
         val now = System.currentTimeMillis()
         val level = g.battery.snapshot()?.level ?: 0
         value = if (scopeIdx == 0) {
             val run = sessions.firstOrNull { it.type == SessionType.DISCHARGE }
-            (run?.let { g.apps.sessionDrain(it, now, level) } ?: emptyList()) to run?.let { g.apps.window(it.startMillis, it.endMillis ?: now) }
+            val w = run?.let { g.apps.window(it.startMillis, it.endMillis ?: now) }
+            runStats = if (run == null || w == null) emptyList() else RunApps.of(w, runLevels(g, run, now, level), exclude = setOf(ctx.packageName))
+            emptyList<AppDrain>() to w
         } else {
             // batterystats counts since the last full charge; match it with the last charge session that ended near full
             val lastFull = sessions.firstOrNull { it.type == SessionType.CHARGE && !it.isOpen && (it.endLevel ?: 0) >= 90 }
@@ -168,7 +173,7 @@ fun AppsScreen(modifier: Modifier) {
                     }
                 }
                 list == null -> item { Muted("Loading…") }
-                list.isEmpty() -> item {
+                list.isEmpty() && scopeIdx == 1 -> item {
                     Card {
                         Heading(Icons.Rounded.Apps, "Nothing yet")
                         Text(
@@ -176,6 +181,15 @@ fun AppsScreen(modifier: Modifier) {
                             else "Allow Usage access (Device tab) to see which apps drain the battery.",
                             style = MaterialTheme.typography.bodyLarge,
                         )
+                    }
+                }
+                scopeIdx == 0 -> {
+                    val stats = runStats.orEmpty()
+                    if (stats.isEmpty()) item { Card { Heading(Icons.Rounded.Apps, "Nothing yet"); Text("No app use since you unplugged yet.", style = MaterialTheme.typography.bodyLarge) } }
+                    else {
+                        item { Card { Caption("Since you unplugged"); RunTotals(stats) } }
+                        item { StripKey() }
+                        items(stats.take(80), key = { "r" + it.pkg }) { st -> Card { RunAppRow(st, window) { selected = st.pkg } } }
                     }
                 }
                 else -> {
@@ -187,7 +201,7 @@ fun AppsScreen(modifier: Modifier) {
             val hidden = window?.apps?.values.orEmpty()
                 .filter { it.backgroundMs > 0 && rows?.none { r -> r.pkg == it.pkg } != false }
                 .sortedByDescending { it.backgroundMs }.take(30)
-            if (hidden.isNotEmpty()) {
+            if (hidden.isNotEmpty() && scopeIdx == 1) {
                 item { Heading(Icons.Rounded.VisibilityOff, "Working in the background", BackgroundColor) }
                 items(hidden, key = { "bg" + it.pkg }) { a -> AppRow(a.pkg, null, window) { selected = a.pkg } }
             }
@@ -209,7 +223,9 @@ fun AppsScreen(modifier: Modifier) {
                         Text(pkg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                if (d != null) {
+                val stat = if (scopeIdx == 0) runStats?.firstOrNull { it.pkg == pkg } else null
+                if (stat != null) ScoreExplained(stat)
+                else if (d != null) {
                     Text("%.1f%% of the battery".format(Locale.ROOT, d.attributedPct) + (d.mah?.let { " · %.0f mAh".format(Locale.ROOT, it) } ?: ""),
                         style = MaterialTheme.typography.headlineSmall.merge(Tabular), fontWeight = FontWeight.Bold)
                 }
@@ -345,4 +361,12 @@ private fun ActionRow(icon: ImageVector, title: String, detail: String, onClick:
             }
         }
     }
+}
+
+/** Battery levels over a run, with its start and its end (or now) pinned so every stretch has a level. */
+suspend fun runLevels(g: app.drainwise.Graph, run: app.drainwise.domain.Session, now: Long, currentLevel: Int): List<app.drainwise.domain.LevelSample> {
+    val end = run.endMillis ?: now
+    return listOf(app.drainwise.domain.LevelSample(run.startMillis, run.startLevel, false)) +
+        g.dao.samples(run.startMillis, end).map { it.toDomainSample() } +
+        app.drainwise.domain.LevelSample(end, run.endLevel ?: currentLevel, false)
 }

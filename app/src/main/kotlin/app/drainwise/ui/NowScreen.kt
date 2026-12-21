@@ -40,7 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.drainwise.SetupChecklist
 import app.drainwise.data.BatterySnapshot
-import app.drainwise.domain.AppDrain
+import app.drainwise.domain.RunApps
 import app.drainwise.domain.LevelSample
 import app.drainwise.domain.SessionStats
 import app.drainwise.domain.SessionType
@@ -56,6 +56,7 @@ import java.util.Locale
 @Composable
 fun NowScreen(modifier: Modifier, onOpenApps: () -> Unit = {}) {
     val g = LocalContext.current.graph
+    val self = LocalContext.current.packageName
     val sessions by remember { g.ledger.sessionsFlow() }.collectAsStateWithLifecycle(emptyList())
     val open = sessions.firstOrNull { it.isOpen }
     val run = sessions.firstOrNull { it.type == SessionType.DISCHARGE } // the last battery run, finished or not
@@ -72,14 +73,12 @@ fun NowScreen(modifier: Modifier, onOpenApps: () -> Unit = {}) {
     var window by remember { mutableStateOf<UsageWindow?>(null) }
     var runStats by remember { mutableStateOf<SessionStats?>(null) }
     var openStats by remember { mutableStateOf<SessionStats?>(null) }
-    var apps by remember { mutableStateOf<List<AppDrain>>(emptyList()) }
     LaunchedEffect(start, open?.id, snap?.level, snap?.plugged, capacity) {
         while (start != null) {
             val t = System.currentTimeMillis()
             window = g.apps.window(start, t)
             runStats = run?.let { g.ledger.stats(it, t, snap, capacity) }
             openStats = open?.let { if (it.id == run?.id) runStats else g.ledger.stats(it, t, snap, capacity) }
-            apps = run?.let { g.apps.sessionDrain(it, t, snap?.level ?: 0) }.orEmpty()
             delay(30_000)
         }
     }
@@ -161,28 +160,14 @@ fun NowScreen(modifier: Modifier, onOpenApps: () -> Unit = {}) {
         }
 
         // 4. Which apps used it
-        if (apps.isNotEmpty()) {
+        val runApps = RunApps.of(w, points, chargeSpans, exclude = setOf(self))
+        if (runApps.isNotEmpty()) {
             item {
                 Card {
                     Caption("Apps that used the most")
-                    val top = apps.take(5)
-                    val max = top.maxOf { it.attributedPct }.coerceAtLeast(0.1)
-                    top.forEach { d ->
-                        val a = w.apps[d.pkg]
-                        Row(Modifier.fillMaxWidth().clickable(onClick = onOpenApps), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                            AppIcon(d.pkg, 38.dp)
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(g.catalog.meta(d.pkg).label, style = MaterialTheme.typography.titleSmall, maxLines = 1, modifier = Modifier.weight(1f))
-                                    Text("%.1f%%".format(Locale.ROOT, d.attributedPct), style = MaterialTheme.typography.titleMedium.merge(Tabular), fontWeight = FontWeight.Bold)
-                                }
-                                SplitBar(listOf((d.attributedPct / max).toFloat() to ScreenOnColor, (1 - d.attributedPct / max).toFloat() to Color.Transparent), height = 6.dp)
-                                Muted(usageLine(a?.onScreenMs ?: d.foregroundMs, a?.backgroundMs ?: 0))
-                            }
-                        }
-                    }
+                    runApps.take(5).forEach { RunAppRow(it, w, onClick = onOpenApps) }
                     TextButton(onClick = onOpenApps, modifier = Modifier.fillMaxWidth()) {
-                        Text("See all apps and stop them")
+                        Text("See all apps, scores and stop them")
                         Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.padding(start = Space.s))
                     }
                 }

@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -93,6 +94,7 @@ fun SessionsScreen(modifier: Modifier) {
 @Composable
 private fun SessionCard(s: Session) {
     val g = LocalContext.current.graph
+    val self = LocalContext.current.packageName
     var expanded by remember { mutableStateOf(false) }
     val capacity by produceState<Double?>(null) { value = g.ledger.learnedCapacityMah() }
     val stats by produceState<SessionStats?>(null, s, capacity) {
@@ -122,15 +124,31 @@ private fun SessionCard(s: Session) {
         val samples by produceState(emptyList<app.drainwise.domain.LevelSample>(), s.id, end) {
             value = g.ledger.samplesFor(s.id).map { it.toDomainSample() } + app.drainwise.domain.LevelSample(end, st.endLevel, charge)
         }
-        val screen by produceState(emptyList<app.drainwise.domain.Span>(), s.id, end / 60_000) {
-            value = g.apps.window(s.startMillis, end).screenOn
+        val win by produceState<app.drainwise.domain.UsageWindow?>(null, s.id, end / 60_000) {
+            value = g.apps.window(s.startMillis, end)
         }
-        val states = PhoneStates.of(s.startMillis, end, screen, if (charge) listOf(app.drainwise.domain.Span(s.startMillis, end)) else emptyList())
+        val states = PhoneStates.of(s.startMillis, end, win?.screenOn.orEmpty(), if (charge) listOf(app.drainwise.domain.Span(s.startMillis, end)) else emptyList())
         BatteryChart(samples, s.startMillis, end, states, height = 150.dp)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
             StateStat(ScreenOnColor, "Screen on", friendly(st.screenOnMs), Modifier.weight(1f))
             StateStat(if (charge) Green else ScreenOffColor, if (charge) "Charging time" else "Screen off", friendly(if (charge) st.elapsedMs else st.screenOffMs), Modifier.weight(1f))
             StateStat(accent, if (charge) "Added" else "Used", st.mah?.let { "%.0f mAh".format(Locale.ROOT, it) } ?: "—", Modifier.weight(1f))
+        }
+        if (!expanded && !charge) Muted("Tap to see which apps used this run")
+        if (expanded && !charge) {
+            val w = win
+            val apps = remember(w, samples) { if (w == null || samples.size < 2) null else app.drainwise.domain.RunApps.of(w, samples, exclude = setOf(self)) }
+            var all by remember { mutableStateOf(false) }
+            Caption("Apps in this run")
+            when {
+                apps == null -> Muted("Loading…")
+                apps.isEmpty() -> Muted("No app use recorded. Android keeps app history for about a week.")
+                else -> {
+                    RunTotals(apps)
+                    (if (all) apps else apps.take(8)).forEach { RunAppRow(it, w) }
+                    if (apps.size > 8) TextButton(onClick = { all = !all }) { Text(if (all) "Show fewer" else "Show all ${apps.size} apps") }
+                }
+            }
         }
         if (expanded) {
             Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
