@@ -177,6 +177,18 @@ fun GlowGraph(
     modifier: Modifier = Modifier,
     height: Dp = 230.dp,
     appAt: (Long) -> String? = { null },
+) = CapFontScale(1.2f) { GlowGraphBody(curve, states, marks, selected, onSelect, modifier, height, appAt) }
+
+@Composable
+private fun GlowGraphBody(
+    curve: Curve,
+    states: PhoneStates,
+    marks: List<Pair<Long, Boolean>>,
+    selected: Long?,
+    onSelect: (Long?) -> Unit,
+    modifier: Modifier,
+    height: Dp,
+    appAt: (Long) -> String?,
 ) {
     val ctx = LocalContext.current
     val peaks = remember(curve) { curve.peaks() }

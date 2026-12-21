@@ -282,12 +282,27 @@ fun IconTile(icon: ImageVector, tint: Color, value: String, label: String, modif
 fun TileRow(content: @Composable RowScope.() -> Unit) =
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), content = content)
 
+/**
+ * Custom chrome (rings, graph labels, segment buttons) has fixed room, so it grows with the
+ * user's text size only up to [max]; body text keeps growing (android-design-guidelines R4.4, mobile-taste 6.1).
+ */
 @Composable
-fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+fun CapFontScale(max: Float = 1.3f, content: @Composable () -> Unit) {
+    val d = androidx.compose.ui.platform.LocalDensity.current
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, minOf(d.fontScale, max)),
+        content = content,
+    )
+}
+
+@Composable
+fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit) = CapFontScale {
     val haptic = LocalHapticFeedback.current
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
         options.forEachIndexed { i, label ->
-            SegmentedButton(selected == i, { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onSelect(i) }, SegmentedButtonDefaults.itemShape(i, options.size)) { Text(label, maxLines = 1) }
+            SegmentedButton(selected == i, { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onSelect(i) }, SegmentedButtonDefaults.itemShape(i, options.size)) {
+                Text(label, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            }
         }
     }
 }
@@ -331,7 +346,7 @@ fun BatteryRing(level: Int, charging: Boolean, size: Dp = 168.dp, center: @Compo
             drawIntoCanvas { it.nativeCanvas.drawArc(inset, inset, inset + arc.width, inset + arc.height, 135f, 270f * sweep, false, ringGlow) }
             drawArc(Brush.sweepGradient(listOf(color.copy(alpha = 0.7f), color)), 135f, 270f * sweep, false, Offset(inset, inset), arc, style = Stroke(stroke, cap = StrokeCap.Round))
         }
-        Column(horizontalAlignment = Alignment.CenterHorizontally, content = center)
+        CapFontScale(1.1f) { Column(horizontalAlignment = Alignment.CenterHorizontally, content = center) }
     }
 }
 

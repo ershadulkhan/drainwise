@@ -183,10 +183,10 @@ fun NowScreen(modifier: Modifier, onOpenApps: () -> Unit = {}) {
                 if (curve != null) {
                     MomentPanel(curve, states, w, selected, onSelect = { selected = it })
                     GlowGraph(curve, states, marks, selected, onSelect = { selected = it }, appAt = { w.appAt(it) })
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        DrainKey(); Key(Green, "Charging")
+                    // Wraps instead of colliding when the text size is large
+                    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.l), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+                        DrainKey(); Key(Green, "Charging"); Key(ScreenOnColor, "Screen on"); Key(ScreenOffColor, "Screen off")
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(Space.l)) { Key(ScreenOnColor, "Screen on"); Key(ScreenOffColor, "Screen off") }
                 }
                 HorizontalDivider()
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
@@ -301,12 +301,16 @@ fun usageLine(onScreenMs: Long, backgroundMs: Long) = listOfNotNull(
 
 /** A colored dot, a label, a big number and a small note under it. */
 @Composable
-fun BigStat(color: Color, label: String, value: String, note: String, modifier: Modifier = Modifier) {
+fun BigStat(color: Color, label: String, value: String, note: String, modifier: Modifier = Modifier) = CapFontScale(1.2f) {
+    // Three to a row: past 1.2x a word like "Background" no longer fits its column and splits mid-word
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.size(10.dp).background(color, CircleShape))
-            Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-        }
+        // The dot is part of the text, so a long word wraps whole onto the next line instead of splitting
+        Text(
+            androidx.compose.ui.text.buildAnnotatedString {
+                pushStyle(androidx.compose.ui.text.SpanStyle(color = color)); append("● "); pop(); append(label)
+            },
+            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Text(value, style = MaterialTheme.typography.headlineSmall.merge(Tabular), fontWeight = FontWeight.Bold, maxLines = 1)
         if (note.isNotEmpty()) Text(note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
     }
