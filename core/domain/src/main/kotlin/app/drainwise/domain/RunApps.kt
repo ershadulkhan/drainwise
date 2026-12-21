@@ -58,26 +58,28 @@ object RunApps {
             val onMs = on.sumOf { it.ms }
             val onDrop = drop(on)
             val rate = (onDrop + avgRate * PRIOR_HOURS) / (onMs / HOUR + PRIOR_HOURS)
+            val locked = offDrop * LOCKED_SHARE * lockedMs / lockedTotal
             AppRunStat(
                 pkg = a.pkg,
                 onScreenMs = onMs,
                 backgroundMs = a.backgroundMs,
                 lockedBackgroundMs = lockedMs,
                 onScreenPct = onDrop,
-                lockedPct = offDrop * LOCKED_SHARE * lockedMs / lockedTotal,
+                lockedPct = locked,
                 pctPerScreenHour = rate,
-                score = score(if (onMs > 0) rate else 0.0, lockedMs, a.backgroundMs - lockedMs),
+                score = score(if (onMs > 0) rate else 0.0, locked, a.backgroundMs - lockedMs),
             )
         }.filter { it.onScreenMs > 0 || it.backgroundMs > 0 }
             .sortedWith(compareByDescending<AppRunStat> { it.totalPct }.thenByDescending { it.onScreenMs + it.backgroundMs })
     }
 
     /**
-     * 100 minus: 3 points per % an hour on screen (about 10%/h is typical, so ~70), 20 points per hour of work
-     * with the screen off, and 5 points per hour of background work while you used other apps.
+     * 100 minus: 3 points per % an hour on screen (about 10%/h is typical, so ~70), 10 points per % of the
+     * screen-off drop it is blamed for (an idle service on a phone that barely drains loses little), and
+     * 2 points per hour of background work while you used other apps, at most 10.
      */
-    fun score(pctPerScreenHour: Double, lockedBackgroundMs: Long, awakeBackgroundMs: Long): Int =
-        (100 - 3 * pctPerScreenHour - 20 * lockedBackgroundMs / HOUR - 5 * awakeBackgroundMs.coerceAtLeast(0) / HOUR)
+    fun score(pctPerScreenHour: Double, lockedPct: Double, awakeBackgroundMs: Long): Int =
+        (100 - 3 * pctPerScreenHour - 10 * lockedPct - minOf(10.0, 2 * awakeBackgroundMs.coerceAtLeast(0) / HOUR))
             .roundToInt().coerceIn(0, 100)
 
     fun label(score: Int) = when {

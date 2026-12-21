@@ -44,7 +44,7 @@ fun RunTotals(stats: List<AppRunStat>) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
         BigStat(ScreenOnColor, "On screen", friendly(stats.sumOf { it.onScreenMs }), apps(stats.count { it.onScreenMs > 0 }), Modifier.weight(1f))
         BigStat(BackgroundColor, "Background", friendly(stats.sumOf { it.backgroundMs }), apps(stats.count { it.backgroundMs > 0 }), Modifier.weight(1f))
-        BigStat(ScreenOffColor, "While locked", friendly(stats.sumOf { it.lockedBackgroundMs }), apps(stats.count { it.lockedBackgroundMs > 0 }), Modifier.weight(1f))
+        BigStat(MaterialTheme.colorScheme.outline, "While locked", friendly(stats.sumOf { it.lockedBackgroundMs }), apps(stats.count { it.lockedBackgroundMs > 0 }), Modifier.weight(1f))
     }
 }
 
@@ -69,9 +69,8 @@ fun RunAppRow(s: AppRunStat, window: UsageWindow?, modifier: Modifier = Modifier
         AppIcon(s.pkg, 38.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                Text(g.catalog.meta(s.pkg).label, style = MaterialTheme.typography.titleSmall, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+                Text(g.catalog.meta(s.pkg).label, style = MaterialTheme.typography.titleSmall, maxLines = 1, modifier = Modifier.weight(1f))
                 ScoreChip(s.score)
-                Box(Modifier.weight(1f))
                 Text("%.1f%%".format(Locale.ROOT, s.totalPct), style = MaterialTheme.typography.titleMedium.merge(Tabular), fontWeight = FontWeight.Bold)
             }
             if (window != null) ActivityStrip(act?.onScreen.orEmpty(), act?.background.orEmpty(), window.start, window.end, height = 10.dp)

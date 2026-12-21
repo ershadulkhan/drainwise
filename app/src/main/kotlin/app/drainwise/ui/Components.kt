@@ -87,8 +87,8 @@ val Green = Color(0xFF34C759)
 val Amber = Color(0xFFFF9F0A)
 val Red = Color(0xFFFF453A)
 val Blue = Color(0xFF0A84FF)
-val ScreenOnColor = Color(0xFFFFC233)
-val ScreenOffColor = Color(0xFF5E5CE6)
+val ScreenOnColor = Color(0xFF0A84FF)
+val ScreenOffColor = Color(0xFF8CCBFF)
 
 /** 4 dp spacing scale. */
 object Space {

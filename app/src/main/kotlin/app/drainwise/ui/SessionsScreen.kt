@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -128,7 +129,7 @@ private fun SessionCard(s: Session) {
             value = g.apps.window(s.startMillis, end)
         }
         val states = PhoneStates.of(s.startMillis, end, win?.screenOn.orEmpty(), if (charge) listOf(app.drainwise.domain.Span(s.startMillis, end)) else emptyList())
-        BatteryChart(samples, s.startMillis, end, states, height = 150.dp)
+        if (samples.isNotEmpty()) UsageBars(buildSlots(s.startMillis, end, samples, states), levelHeight = 96.dp, activityHeight = 56.dp)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
             StateStat(ScreenOnColor, "Screen on", friendly(st.screenOnMs), Modifier.weight(1f))
             StateStat(if (charge) Green else ScreenOffColor, if (charge) "Charging time" else "Screen off", friendly(if (charge) st.elapsedMs else st.screenOffMs), Modifier.weight(1f))
@@ -145,7 +146,7 @@ private fun SessionCard(s: Session) {
                 apps.isEmpty() -> Muted("No app use recorded. Android keeps app history for about a week.")
                 else -> {
                     RunTotals(apps)
-                    (if (all) apps else apps.take(8)).forEach { RunAppRow(it, w) }
+                    (if (all) apps else apps.take(8)).forEachIndexed { i, st -> if (i > 0) HorizontalDivider(); RunAppRow(st, w) }
                     if (apps.size > 8) TextButton(onClick = { all = !all }) { Text(if (all) "Show fewer" else "Show all ${apps.size} apps") }
                 }
             }

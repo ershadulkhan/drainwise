@@ -28,9 +28,9 @@ class RunAppsTest {
         // the tracker ran the whole screen-off time: it gets half of the 4% screen-off drop
         assertEquals(2.0, byPkg.getValue("tracker").lockedPct, 1e-9)
         assertEquals(2 * h, byPkg.getValue("tracker").lockedBackgroundMs)
-        // the heavy app scores lower than the light one; 2h of locked work scores lowest
+        // the heavy app scores lower than the light one; the tracker loses 10 points per % of screen-off drop it got
         assertTrue(byPkg.getValue("video").score < byPkg.getValue("reader").score)
-        assertEquals(60, byPkg.getValue("tracker").score)
+        assertEquals(80, byPkg.getValue("tracker").score)
         assertEquals("video", RunApps.of(w, levels).first().pkg)
     }
 
@@ -45,9 +45,24 @@ class RunAppsTest {
 
     @Test
     fun scoreScale() {
-        assertEquals(70, RunApps.score(10.0, 0, 0))
-        assertEquals(100, RunApps.score(0.0, 0, 0))
-        assertEquals(0, RunApps.score(50.0, 0, 0))
+        assertEquals(70, RunApps.score(10.0, 0.0, 0))
+        assertEquals(89, RunApps.score(0.0, 1.1, 0))
+        assertEquals(100, RunApps.score(0.0, 0.0, 0))
+        assertEquals(0, RunApps.score(50.0, 0.0, 0))
         assertEquals("Battery hungry", RunApps.label(30))
+    }
+
+    @Test
+    fun sliceKeepsOnlyWhatHappenedInside() {
+        val w = UsageWindow(0, 4 * h, listOf(Span(0, 2 * h)), mapOf(
+            "a" to AppActivity("a", listOf(Span(0, h)), emptyList()),
+            "b" to AppActivity("b", listOf(Span(h, 2 * h)), listOf(Span(3 * h, 4 * h))),
+        ))
+        val s = w.slice(h / 2, 3 * h / 2)
+        assertEquals(h, s.screenOn.sumOf { it.ms })
+        assertEquals(h / 2, s.apps.getValue("a").onScreenMs)
+        assertEquals(h / 2, s.apps.getValue("b").onScreenMs)
+        assertEquals(0L, s.apps.getValue("b").backgroundMs)
+        assertEquals(setOf("b"), w.slice(3 * h, 4 * h).apps.keys)
     }
 }

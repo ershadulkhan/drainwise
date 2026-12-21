@@ -16,6 +16,16 @@ data class AppActivity(val pkg: String, val onScreen: List<Span>, val background
 data class UsageWindow(val start: Long, val end: Long, val screenOn: List<Span>, val apps: Map<String, AppActivity>) {
     /** The app on screen at [t], if any. */
     fun appAt(t: Long): String? = apps.values.firstOrNull { a -> a.onScreen.any { t in it } }?.pkg
+
+    /** The same window cut to [from, to]: only what happened inside it, and only apps that did something there. */
+    fun slice(from: Long, to: Long): UsageWindow {
+        val r = listOf(Span(maxOf(from, start), minOf(to, end)))
+        return UsageWindow(
+            r[0].start, r[0].end, Timeline.intersect(screenOn, r),
+            apps.mapValues { (_, a) -> AppActivity(a.pkg, Timeline.intersect(a.onScreen, r), Timeline.intersect(a.background, r)) }
+                .filterValues { it.onScreenMs + it.backgroundMs > 0 },
+        )
+    }
 }
 
 object Timeline {
